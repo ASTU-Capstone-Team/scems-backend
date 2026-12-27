@@ -1,6 +1,6 @@
 import type { RequestHandler } from 'express';
 import { fromNodeHeaders } from 'better-auth/node';
-import type { Role } from '@prisma/client';
+import type { Role, VerificationStatus } from '@prisma/client';
 import { auth } from '../config/auth.js';
 import { AppError } from './errorHandler.js';
 
@@ -18,6 +18,8 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
     const user = result.user as typeof result.user & {
       role: Role;
       isActive?: boolean;
+      verificationStatus?: VerificationStatus;
+      verificationDeadlineAt?: Date | string | null;
       linkedStudentId?: string | null;
       serviceUnitId?: string | null;
       deptId?: string | null;
@@ -30,12 +32,21 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
       return;
     }
 
+    const deadlineRaw = user.verificationDeadlineAt;
+    const verificationDeadlineAt = deadlineRaw
+      ? deadlineRaw instanceof Date
+        ? deadlineRaw
+        : new Date(deadlineRaw)
+      : null;
+
     req.user = {
       id: user.id,
       email: user.email,
       name: user.name,
       role: user.role,
       isActive: user.isActive ?? true,
+      verificationStatus: user.verificationStatus ?? 'PENDING_VERIFICATION',
+      verificationDeadlineAt,
       linkedStudentId: user.linkedStudentId ?? null,
       serviceUnitId: user.serviceUnitId ?? null,
       deptId: user.deptId ?? null,

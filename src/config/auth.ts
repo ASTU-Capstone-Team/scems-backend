@@ -43,7 +43,7 @@ export const auth = betterAuth({
   },
 
   // Google OAuth enabled whenever credentials are configured (FR-AUTH-02).
-  // First-time Google sign-ins stay unlinked until POST /api/v1/students/verify-identity (BR-11).
+  // First-time Google sign-ins start as PENDING_VERIFICATION with a 72h deadline.
   ...(hasGoogleOAuth
     ? {
         socialProviders: {
@@ -55,14 +55,11 @@ export const auth = betterAuth({
       }
     : {}),
 
-  // Database-backed sessions in HttpOnly cookies:
-  // - Sliding renewal via expiresIn + updateAge
-  // - Short-lived signed cookieCache avoids a DB query on every request while
-  //   re-checking PostgreSQL every 5 minutes so revocations/role changes take effect promptly.
+  // Database-backed sessions in HttpOnly cookies
   session: {
     expiresIn: 60 * 60 * 24 * 7, // 7 days
-    updateAge: 60 * 60 * 24, // refresh session expiry once per day on active use
-    freshAge: 60 * 15, // require recent login (15 min) for sensitive actions
+    updateAge: 60 * 60 * 24,
+    freshAge: 60 * 15,
     cookieCache: {
       enabled: true,
       maxAge: 60 * 5,
@@ -84,6 +81,30 @@ export const auth = betterAuth({
       '/request-password-reset': {
         window: 60,
         max: 5,
+      },
+    },
+  },
+
+  // Ensure every self-registered or OAuth student starts with PENDING_VERIFICATION and a 72h deadline
+  databaseHooks: {
+    user: {
+      create: {
+        before: async (user) => {
+          const role = (user as { role?: string }).role ?? 'STUDENT';
+          const linkedStudentId = (user as { linkedStudentId?: string | null }).linkedStudentId;
+          if (role === 'STUDENT' && !linkedStudentId) {
+            return {
+              data: {
+                ...user,
+                verificationStatus: 'PENDING_VERIFICATION',
+                verificationDeadlineAt: new Date(
+                  Date.now() + env.VERIFICATION_DEADLINE_HOURS * 60 * 60 * 1000,
+                ),
+              },
+            };
+          }
+          return { data: user };
+        },
       },
     },
   },
@@ -137,6 +158,17 @@ export const auth = betterAuth({
         defaultValue: true,
         input: false,
       },
+      verificationStatus: {
+        type: 'string',
+        required: false,
+        defaultValue: 'PENDING_VERIFICATION',
+        input: false,
+      },
+      verificationDeadlineAt: {
+        type: 'date',
+        required: false,
+        input: false,
+      },
       phone: {
         type: 'string',
         required: false,
@@ -179,12 +211,11 @@ export const auth = betterAuth({
     useSecureCookies: env.isProduction,
     defaultCookieAttributes: {
       httpOnly: true,
-      sameSite: 'lax', // Use 'none' (+ secure: true) only if frontend & API live on different root domains
+      sameSite: 'lax',
       secure: env.isProduction,
     },
   },
 
-  // Exposes Better Auth's interactive docs at /api/auth/reference
   plugins: [openAPI()],
 });
 

@@ -3,9 +3,8 @@ import { APIError } from 'better-auth/api';
 import { fromNodeHeaders } from 'better-auth/node';
 import { auth } from '../../config/auth.js';
 import { prisma } from '../../config/db.js';
-import { studentSyncService } from '../../integrations/studentSync/prismaStudentSync.service.js';
+import { env } from '../../config/env.js';
 import { AppError } from '../../middleware/errorHandler.js';
-import { isPrismaUniqueError } from '../../utils/prismaErrors.js';
 import { recordAudit } from '../audit/audit.service.js';
 import type { RegisterStudentInput } from './auth.validation.js';
 
@@ -21,6 +20,13 @@ export async function getCurrentUserProfile(userId: string) {
       image: true,
       role: true,
       isActive: true,
+      verificationStatus: true,
+      verificationDeadlineAt: true,
+      verifiedAt: true,
+      verificationAttempts: true,
+      lastVerificationAttemptAt: true,
+      lastVerificationErrorCode: true,
+      lastVerificationError: true,
       linkedStudentId: true,
       serviceUnitId: true,
       deptId: true,
@@ -40,6 +46,12 @@ export async function getCurrentUserProfile(userId: string) {
           isDormResident: true,
           academicStatus: true,
           exitFlag: true,
+          portalStatusRaw: true,
+          portalDepartmentRaw: true,
+          portalBatchRaw: true,
+          photoUrl: true,
+          portalVerifiedAt: true,
+          verificationSource: true,
           school: { select: { id: true, code: true, name: true } },
           department: { select: { id: true, code: true, name: true } },
         },
@@ -55,53 +67,34 @@ export async function getCurrentUserProfile(userId: string) {
     throw new AppError(404, 'USER_NOT_FOUND', 'User profile not found');
   }
 
+  const needsVerification =
+    user.role === 'STUDENT' && (user.verificationStatus !== 'VERIFIED' || !user.linkedStudentId);
+
   return {
     ...user,
-    needsIdentityLink: user.role === 'STUDENT' && !user.linkedStudentId,
+    needsIdentityLink: needsVerification,
+    needsVerification,
   };
 }
 
 /**
- * Registers a student via email/password ONLY after verifying Student ID + full name
- * against StudentSyncService and checking the 1-to-1 Student ID uniqueness rule (BR-11).
+ * Step 1: Creates a PENDING_VERIFICATION student account using email + password.
+ * Works for ALL ASTU students including new students never imported into SCEMS.
+ * They must complete portal verification within VERIFICATION_DEADLINE_HOURS (72h).
  */
 export async function registerStudentAccount(input: RegisterStudentInput, req: Request) {
   const normalizedEmail = input.email.trim().toLowerCase();
 
-  // 1. Verify against campus mirror (prevents junk accounts from invalid IDs)
-  const verification = await studentSyncService.verifyStudentIdentity(
-    input.studentId,
-    input.fullName,
-  );
-  if (!verification.matched || !verification.student) {
-    const message =
-      verification.reason === 'NAME_MISMATCH'
-        ? 'Full name does not match the campus record for this Student ID'
-        : 'Student ID was not found in the ASTU campus roster';
-    throw new AppError(400, 'IDENTITY_VERIFICATION_FAILED', message);
-  }
-
-  const student = verification.student;
-
-  // 2. Enforce 1-to-1 uniqueness before account creation
-  const [existingByStudent, existingByEmail] = await Promise.all([
-    prisma.user.findUnique({ where: { linkedStudentId: student.id }, select: { id: true } }),
-    prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } }),
-  ]);
-
-  if (existingByStudent) {
-    throw new AppError(
-      409,
-      'STUDENT_ID_ALREADY_LINKED',
-      'This Student ID is already linked to another account',
-    );
-  }
-
+  const existingByEmail = await prisma.user.findUnique({
+    where: { email: normalizedEmail },
+    select: { id: true },
+  });
   if (existingByEmail) {
     throw new AppError(409, 'EMAIL_ALREADY_EXISTS', 'An account with this email already exists');
   }
 
-  // 3. Create auth user + credential account through Better Auth (hashes password & starts session)
+  const provisionalName = input.name?.trim() || normalizedEmail.split('@')[0] || 'Student';
+
   let signUpResult: { headers: Headers; response: { user: { id: string; email: string } } };
   try {
     signUpResult = await auth.api.signUpEmail({
@@ -110,7 +103,7 @@ export async function registerStudentAccount(input: RegisterStudentInput, req: R
       body: {
         email: normalizedEmail,
         password: input.password,
-        name: student.fullName,
+        name: provisionalName,
         ...(input.phone ? { phone: input.phone } : {}),
       },
     });
@@ -122,43 +115,32 @@ export async function registerStudentAccount(input: RegisterStudentInput, req: R
   }
 
   const createdUserId = signUpResult.response.user.id;
+  const deadline = new Date(Date.now() + env.VERIFICATION_DEADLINE_HOURS * 60 * 60 * 1000);
 
-  // 4. Atomically link Student ID and record audit event; clean up orphan user if race loses
-  try {
-    await prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: createdUserId },
-        data: {
-          linkedStudentId: student.id,
-          role: 'STUDENT',
-        },
-      });
-
-      await recordAudit(tx, {
-        actorId: createdUserId,
-        actorRole: 'STUDENT',
-        action: 'STUDENT_REGISTERED',
-        entityType: 'USER',
-        entityId: createdUserId,
-        newValue: {
-          email: normalizedEmail,
-          linkedStudentId: student.id,
-          studentId: student.studentId,
-        },
-        req,
-      });
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: createdUserId },
+      data: {
+        role: 'STUDENT',
+        verificationStatus: 'PENDING_VERIFICATION',
+        verificationDeadlineAt: deadline,
+      },
     });
-  } catch (err) {
-    await prisma.user.delete({ where: { id: createdUserId } }).catch(() => undefined);
-    if (isPrismaUniqueError(err)) {
-      throw new AppError(
-        409,
-        'STUDENT_ID_ALREADY_LINKED',
-        'This Student ID is already linked to another account',
-      );
-    }
-    throw err;
-  }
+
+    await recordAudit(tx, {
+      actorId: createdUserId,
+      actorRole: 'STUDENT',
+      action: 'STUDENT_REGISTERED_PENDING',
+      entityType: 'USER',
+      entityId: createdUserId,
+      newValue: {
+        email: normalizedEmail,
+        verificationStatus: 'PENDING_VERIFICATION',
+        verificationDeadlineAt: deadline.toISOString(),
+      },
+      req,
+    });
+  });
 
   const profile = await getCurrentUserProfile(createdUserId);
   return { profile, headers: signUpResult.headers };

@@ -153,15 +153,15 @@ paths:
     post:
       tags: [Auth & Identity]
       security: []
-      summary: Self-register student account after verifying Student ID against campus mirror
-      description: Enforces 1-to-1 Student ID uniqueness (BR-11) before account creation and signs in the student.
+      summary: Step 1 — Initial student registration (creates PENDING_VERIFICATION account, 72h deadline)
+      description: Works for all ASTU students including new students. Complete Step 2 via `/api/v1/students/verify-identity`.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [email, password, fullName, studentId]
+              required: [email, password]
               properties:
                 email:
                   type: string
@@ -169,26 +169,24 @@ paths:
                 password:
                   type: string
                   minLength: 8
-                fullName:
+                name:
                   type: string
-                studentId:
-                  type: string
-                  example: UGR/10001/14
                 phone:
                   type: string
       responses:
         '201':
-          description: Student registered and signed in
-        '400':
-          description: Identity verification failed or invalid input
+          description: Pending student account created and signed in
         '409':
-          description: Student ID or email already linked/registered
+          description: Email already exists
 
   /api/v1/students/verify-identity:
     post:
       tags: [Auth & Identity]
-      summary: Link authenticated student account to campus Student ID (1-to-1)
-      description: Required after Google OAuth first sign-in or unlinked email sign-up (BR-11).
+      summary: Step 2 — Submit official campus full name & Student ID for async ASTU portal verification
+      description: |
+        Enqueues Puppeteer verification against `/pages/student_verification` and
+        `/estudent/service_requests`. Poll `/api/v1/students/verification/status` for the result.
+        Unverified accounts may retry until their 72-hour deadline expires.
       requestBody:
         required: true
         content:
@@ -202,15 +200,28 @@ paths:
                   example: UGR/12345/14
                 fullName:
                   type: string
+                  example: Abebe Kebede Lemma
       responses:
-        '200':
-          description: Identity verified and linked
+        '202':
+          description: Verification job queued
+        '403':
+          description: Verification deadline expired
         '409':
-          description: Student ID already linked to another account
+          description: Student ID already linked (BR-11) or verification already running
+        '429':
+          description: Cooldown active or maximum attempts reached
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/students/verification/status:
+    get:
+      tags: [Auth & Identity]
+      summary: Get current student's portal verification status, deadline, and latest attempt
+      responses:
+        '200':
+          description: Current verification status and latest attempt result
 
   /api/v1/invitations:
     get:

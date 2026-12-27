@@ -37,6 +37,8 @@ jobs:
       FRONTEND_URL: http://localhost:5173
       ENABLE_API_DOCS: 'true'
       STORAGE_DIR: ./tmp/test-storage
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      PORTAL_VERIFICATION_MODE: mock
 
     steps:
       - name: Checkout repository

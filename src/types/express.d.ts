@@ -1,4 +1,4 @@
-import type { Role } from '@prisma/client';
+import type { Role, VerificationStatus } from '@prisma/client';
 
 export interface AuthenticatedUser {
   id: string;
@@ -6,6 +6,8 @@ export interface AuthenticatedUser {
   name: string;
   role: Role;
   isActive: boolean;
+  verificationStatus: VerificationStatus;
+  verificationDeadlineAt: Date | null;
   linkedStudentId: string | null;
   serviceUnitId: string | null;
   deptId: string | null;

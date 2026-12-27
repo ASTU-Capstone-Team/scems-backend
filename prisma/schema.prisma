@@ -110,6 +110,28 @@ enum NotificationStatus {
   FAILED
 }
 
+enum VerificationStatus {
+  PENDING_VERIFICATION
+  VERIFYING
+  VERIFIED
+  FAILED
+  EXPIRED
+}
+
+enum VerificationAttemptStatus {
+  QUEUED
+  IN_PROGRESS
+  SUCCEEDED
+  FAILED
+}
+
+enum StudentVerificationSource {
+  SEED
+  CSV_IMPORT
+  PORTAL_SCRAPER
+  MANUAL_ADMIN
+}
+
 // =============================================================================
 // 1. IDENTITY, AUTHENTICATION (Better Auth) & INVITATIONS
 // =============================================================================
@@ -128,6 +150,15 @@ model User {
   // Account lockout tracking (FR-AUTH-05: 5 failed attempts -> 15 min cooldown)
   failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
   lockedUntil         DateTime? @map("locked_until")
+
+  // Portal-based student identity verification lifecycle (72h deadline for pending students)
+  verificationStatus        VerificationStatus @default(PENDING_VERIFICATION) @map("verification_status")
+  verificationDeadlineAt    DateTime?          @map("verification_deadline_at")
+  verifiedAt                DateTime?          @map("verified_at")
+  verificationAttempts      Int                @default(0) @map("verification_attempts")
+  lastVerificationAttemptAt DateTime?          @map("last_verification_attempt_at")
+  lastVerificationErrorCode String?            @map("last_verification_error_code")
+  lastVerificationError     String?            @map("last_verification_error")
 
   // Explicit RBAC scope assignments (enforced server-side per BR-10)
   // BR-11: Strict 1-to-1 link between student account and campus Student record
@@ -153,22 +184,23 @@ model User {
   accounts Account[]
 
   // Domain activity relations
-  sentInvitations         Invitation[]             @relation("InvitationSender")
-  acceptedInvitations     Invitation[]             @relation("InvitationAcceptor")
-  actedSteps              ClearanceStep[]          @relation("StepActor")
-  waivedSteps             ClearanceStep[]          @relation("StepWaiver")
-  checkedItems            StepChecklistResponse[]  @relation("ChecklistChecker")
-  createdHolds            StudentHold[]            @relation("HoldCreator")
-  resolvedHolds           StudentHold[]            @relation("HoldResolver")
-  finalizedRequests       ClearanceRequest[]       @relation("RequestFinalizer")
-  cancelledRequests       ClearanceRequest[]       @relation("RequestCanceller")
-  createdPrereqTemplates  PrerequisiteTemplate[]   @relation("PrereqTemplateCreator")
-  createdPrerequisites    RequestPrerequisite[]    @relation("RequestPrereqCreator")
-  reviewedPrerequisites   RequestPrerequisite[]    @relation("RequestPrereqReviewer")
-  prerequisiteSubmissions PrerequisiteSubmission[] @relation("PrereqSubmitter")
-  issuedCertificates      Certificate[]            @relation("CertificateIssuer")
+  sentInvitations         Invitation[]                 @relation("InvitationSender")
+  acceptedInvitations     Invitation[]                 @relation("InvitationAcceptor")
+  actedSteps              ClearanceStep[]              @relation("StepActor")
+  waivedSteps             ClearanceStep[]              @relation("StepWaiver")
+  checkedItems            StepChecklistResponse[]      @relation("ChecklistChecker")
+  createdHolds            StudentHold[]                @relation("HoldCreator")
+  resolvedHolds           StudentHold[]                @relation("HoldResolver")
+  finalizedRequests       ClearanceRequest[]           @relation("RequestFinalizer")
+  cancelledRequests       ClearanceRequest[]           @relation("RequestCanceller")
+  createdPrereqTemplates  PrerequisiteTemplate[]       @relation("PrereqTemplateCreator")
+  createdPrerequisites    RequestPrerequisite[]        @relation("RequestPrereqCreator")
+  reviewedPrerequisites   RequestPrerequisite[]        @relation("RequestPrereqReviewer")
+  prerequisiteSubmissions PrerequisiteSubmission[]     @relation("PrereqSubmitter")
+  issuedCertificates      Certificate[]                @relation("CertificateIssuer")
   notifications           Notification[]
   auditLogs               AuditLog[]
+  verificationAttemptsLog StudentVerificationAttempt[]
 
   @@index([role])
   @@index([serviceUnitId])
@@ -176,6 +208,7 @@ model User {
   @@index([schoolId])
   @@index([entityId])
   @@index([isActive])
+  @@index([verificationStatus, verificationDeadlineAt])
   @@map("users")
 }
 
@@ -370,24 +403,37 @@ model PredefinedRejectionReason {
 // =============================================================================
 
 model Student {
-  id                  String          @id @default(cuid())
+  id                  String           @id @default(cuid())
   // Official university Student ID (e.g., UGR/12345/14). Strictly unchanged on LOST_ID replacement.
-  studentId           String          @unique @map("student_id")
-  fullName            String          @map("full_name")
-  category            StudentCategory
-  yearLevel           Int             @map("year_level")
-  schoolId            String          @map("school_id")
+  studentId           String           @unique @map("student_id")
+  fullName            String           @map("full_name")
+  // Nullable when created from ASTU portal before category/year/school mapping is confirmed
+  category            StudentCategory?
+  yearLevel           Int?             @map("year_level")
+  schoolId            String?          @map("school_id")
   // Nullable until student joins a department (drives BR-03 / BR-04)
-  deptId              String?         @map("dept_id")
-  hasJoinedDepartment Boolean         @default(false) @map("has_joined_department")
-  isDormResident      Boolean         @default(false) @map("is_dorm_resident")
-  academicStatus      AcademicStatus  @default(ACTIVE) @map("academic_status")
-  exitFlag            Boolean         @default(false) @map("exit_flag")
-  importedAt          DateTime?       @map("imported_at")
-  createdAt           DateTime        @default(now()) @map("created_at")
-  updatedAt           DateTime        @updatedAt @map("updated_at")
+  deptId              String?          @map("dept_id")
+  hasJoinedDepartment Boolean          @default(false) @map("has_joined_department")
+  isDormResident      Boolean          @default(false) @map("is_dorm_resident")
+  academicStatus      AcademicStatus   @default(ACTIVE) @map("academic_status")
+  exitFlag            Boolean          @default(false) @map("exit_flag")
 
-  school            School             @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  // Raw snapshot from ASTU portal verification
+  portalFirstName     String?                   @map("portal_first_name")
+  portalFatherName    String?                   @map("portal_father_name")
+  portalGrandName     String?                   @map("portal_grand_name")
+  portalDepartmentRaw String?                   @map("portal_department_raw")
+  portalBatchRaw      String?                   @map("portal_batch_raw")
+  portalStatusRaw     String?                   @map("portal_status_raw")
+  photoUrl            String?                   @map("photo_url")
+  portalVerifiedAt    DateTime?                 @map("portal_verified_at")
+  verificationSource  StudentVerificationSource @default(CSV_IMPORT) @map("verification_source")
+
+  importedAt DateTime? @map("imported_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  school            School?            @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   department        Department?        @relation(fields: [deptId], references: [id], onDelete: Restrict)
   userAccount       User?              @relation("UserStudentLink")
   clearanceRequests ClearanceRequest[]
@@ -398,6 +444,30 @@ model Student {
   @@index([category])
   @@index([academicStatus])
   @@map("students")
+}
+
+model StudentVerificationAttempt {
+  id                 String                    @id @default(cuid())
+  userId             String                    @map("user_id")
+  submittedFullName  String                    @map("submitted_full_name")
+  submittedStudentId String                    @map("submitted_student_id")
+  status             VerificationAttemptStatus @default(QUEUED)
+  step1Matched       Boolean                   @default(false) @map("step1_matched")
+  step2Matched       Boolean                   @default(false) @map("step2_matched")
+  portalResponseJson Json?                     @map("portal_response_json")
+  errorCode          String?                   @map("error_code")
+  errorMessage       String?                   @map("error_message")
+  attempts           Int                       @default(0)
+  startedAt          DateTime?                 @map("started_at")
+  completedAt        DateTime?                 @map("completed_at")
+  createdAt          DateTime                  @default(now()) @map("created_at")
+  updatedAt          DateTime                  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@map("student_verification_attempts")
 }
 
 // =============================================================================
