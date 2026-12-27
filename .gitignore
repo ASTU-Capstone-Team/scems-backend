@@ -19,6 +19,7 @@ Thumbs.db
 coverage/
 tmp/
 uploads/
+storage/
 
 # IDE
 .vscode/
