@@ -1,17 +1,28 @@
-import type { AcademicStatus, Prisma, StudentCategory } from '@prisma/client';
+import type {
+  AcademicStatus,
+  Prisma,
+  StudentCategory,
+  StudentVerificationSource,
+} from '@prisma/client';
 
 export interface StudentRecord {
   id: string;
   studentId: string;
   fullName: string;
-  category: StudentCategory;
-  yearLevel: number;
-  schoolId: string;
+  category: StudentCategory | null;
+  yearLevel: number | null;
+  schoolId: string | null;
   deptId: string | null;
   hasJoinedDepartment: boolean;
   isDormResident: boolean;
   academicStatus: AcademicStatus;
   exitFlag: boolean;
+  portalStatusRaw: string | null;
+  portalDepartmentRaw: string | null;
+  portalBatchRaw: string | null;
+  photoUrl: string | null;
+  portalVerifiedAt: Date | null;
+  verificationSource: StudentVerificationSource;
 }
 
 export interface StudentVerificationResult {
