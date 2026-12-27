@@ -80,7 +80,7 @@ const envSchema = z.object({
   GOOGLE_CLIENT_ID: optionalNonEmptyString,
   GOOGLE_CLIENT_SECRET: optionalNonEmptyString,
 
-  // Optional SMTP Email (configured in Phase 1/2)
+  // Optional: SMTP Email (configured in Phase 1/2)
   SMTP_HOST: optionalNonEmptyString,
   SMTP_PORT: z.preprocess((val) => {
     if (typeof val === 'string' && val.trim() === '') return undefined;
@@ -90,6 +90,21 @@ const envSchema = z.object({
   SMTP_USER: optionalNonEmptyString,
   SMTP_PASS: optionalNonEmptyString,
   SMTP_FROM: optionalNonEmptyString,
+
+  // ASTU Portal Verification (Puppeteer)
+  PORTAL_VERIFICATION_MODE: z.enum(['puppeteer', 'mock', 'disabled']).optional(),
+  PORTAL_BASE_URL: z.string().url('must be a valid URL').default('https://portal.astu.edu.et'),
+  PORTAL_VERIFICATION_PATH: z.string().min(1).default('/pages/student_verification'),
+  PORTAL_ID_LOOKUP_PATH: z.string().min(1).default('/estudent/service_requests'),
+  PORTAL_NAV_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(25_000),
+  PORTAL_SELECTOR_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(20_000),
+  PORTAL_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
+  PORTAL_USER_AGENT: optionalNonEmptyString,
+  CHROME_EXECUTABLE_PATH: optionalNonEmptyString,
+  VERIFICATION_DEADLINE_HOURS: z.coerce.number().int().min(1).max(720).default(72),
+  VERIFICATION_COOLDOWN_SECONDS: z.coerce.number().int().min(0).max(3600).default(30),
+  VERIFICATION_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(10),
+  CLEANUP_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(1440).default(60),
 });
 
 export interface AppEnv {
@@ -115,6 +130,19 @@ export interface AppEnv {
   SMTP_USER?: string;
   SMTP_PASS?: string;
   SMTP_FROM?: string;
+  PORTAL_VERIFICATION_MODE: 'puppeteer' | 'mock' | 'disabled';
+  PORTAL_BASE_URL: string;
+  PORTAL_VERIFICATION_PATH: string;
+  PORTAL_ID_LOOKUP_PATH: string;
+  PORTAL_NAV_TIMEOUT_MS: number;
+  PORTAL_SELECTOR_TIMEOUT_MS: number;
+  PORTAL_MAX_CONCURRENCY: number;
+  PORTAL_USER_AGENT?: string;
+  CHROME_EXECUTABLE_PATH?: string;
+  VERIFICATION_DEADLINE_HOURS: number;
+  VERIFICATION_COOLDOWN_SECONDS: number;
+  VERIFICATION_MAX_ATTEMPTS: number;
+  CLEANUP_INTERVAL_MINUTES: number;
 }
 
 /**
@@ -189,5 +217,7 @@ export function parseEnv(rawEnv: NodeJS.ProcessEnv): AppEnv {
     isTest: data.NODE_ENV === 'test',
     FRONTEND_URL: data.FRONTEND_URL ?? primaryOrigin,
     ENABLE_API_DOCS: data.ENABLE_API_DOCS ?? !isProduction,
+    PORTAL_VERIFICATION_MODE:
+      data.PORTAL_VERIFICATION_MODE ?? (data.NODE_ENV === 'test' ? 'mock' : 'puppeteer'),
   };
 }
