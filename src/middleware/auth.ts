@@ -17,8 +17,12 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
 
     const user = result.user as typeof result.user & {
       role: Role;
-      unitId?: string | null;
       isActive?: boolean;
+      linkedStudentId?: string | null;
+      serviceUnitId?: string | null;
+      deptId?: string | null;
+      schoolId?: string | null;
+      entityId?: string | null;
     };
 
     if (user.isActive === false) {
@@ -31,8 +35,12 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
       email: user.email,
       name: user.name,
       role: user.role,
-      unitId: user.unitId ?? null,
       isActive: user.isActive ?? true,
+      linkedStudentId: user.linkedStudentId ?? null,
+      serviceUnitId: user.serviceUnitId ?? null,
+      deptId: user.deptId ?? null,
+      schoolId: user.schoolId ?? null,
+      entityId: user.entityId ?? null,
     };
 
     req.session = {
