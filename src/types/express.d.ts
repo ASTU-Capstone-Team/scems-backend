@@ -5,8 +5,12 @@ export interface AuthenticatedUser {
   email: string;
   name: string;
   role: Role;
-  unitId: string | null;
   isActive: boolean;
+  linkedStudentId: string | null;
+  serviceUnitId: string | null;
+  deptId: string | null;
+  schoolId: string | null;
+  entityId: string | null;
 }
 
 export interface ActiveSession {

@@ -1,34 +1,45 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import swaggerUi from 'swagger-ui-express';
+import yaml from 'yaml';
 import { toNodeHandler } from 'better-auth/node';
 import { auth } from './config/auth.js';
+import { corsOptions } from './config/cors.js';
+import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { apiRouter } from './routes.js';
 
-const allowedOrigins = (process.env.CORS_ORIGINS ?? 'http://localhost:5173')
-  .split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+function loadOpenApiSpec(): Record<string, unknown> {
+  const openApiPath = path.resolve(process.cwd(), 'docs/openapi.yaml');
+  const rawYaml = readFileSync(openApiPath, 'utf8');
+  return yaml.parse(rawYaml) as Record<string, unknown>;
+}
 
 export const app = express();
 
+// Trust reverse proxy in production so secure cookies and client IPs work accurately.
+if (env.isProduction) {
+  app.set('trust proxy', 1);
+}
+
 // Security headers & CORS
-// Keep default strict CSP everywhere except Better Auth's interactive Scalar reference page.
+// Keep default strict CSP everywhere except interactive API docs pages.
 const defaultHelmet = helmet();
 const docsHelmet = helmet({ contentSecurityPolicy: false });
 app.use((req, res, next) => {
-  if (req.path === '/api/auth/reference') {
+  if (
+    env.ENABLE_API_DOCS &&
+    (req.path === '/api/auth/reference' || req.path.startsWith('/api/docs'))
+  ) {
     docsHelmet(req, res, next);
     return;
   }
   defaultHelmet(req, res, next);
 });
-app.use(
-  cors({
-    origin: allowedOrigins,
-    credentials: true,
-  }),
-);
+app.use(cors(corsOptions));
 
 // Better Auth MUST be mounted BEFORE express.json() so it can read the raw request body.
 app.all('/api/auth/*splat', toNodeHandler(auth));
@@ -49,7 +60,14 @@ app.get('/health', (_req, res) => {
   });
 });
 
-// NOTE: Mount Swagger UI (/api/docs) and versioned API routes (/api/v1) here as they are added.
+// Interactive Swagger UI for the OpenAPI 3.0 contract
+if (env.ENABLE_API_DOCS) {
+  const openApiDocument = loadOpenApiSpec();
+  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));
+}
+
+// Versioned REST API
+app.use('/api/v1', apiRouter);
 
 // 404 & centralized error handling (must be registered last)
 app.use(notFoundHandler);

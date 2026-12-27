@@ -5,41 +5,177 @@ generator client {
 datasource db {
   provider  = "postgresql"
   url       = env("DATABASE_URL") // Neon pooled connection string (runtime)
-  directUrl = env("DIRECT_URL")   // Neon direct connection string (migrations)
+  directUrl = env("DIRECT_URL") // Neon direct connection string (migrations)
 }
+
+// =============================================================================
+// ENUMS (Aligned with ASTU-SCEMS-SRS-002 v2.0)
+// =============================================================================
 
 enum Role {
-  ROLE_STUDENT
-  ROLE_SERVICE_OFFICER
-  ROLE_DORM_OFFICER
-  ROLE_DEPT_OFFICER
-  ROLE_SCHOOL_OFFICER
-  ROLE_REGISTRAR
-  ROLE_ADMIN
+  STUDENT
+  SERVICE_OFFICER
+  DORMITORY_OFFICER
+  ENTITY_VALIDATOR
+  DEPT_HEAD
+  SCHOOL_DEAN
+  REGISTRAR
+  ADMIN
 }
 
-// -----------------------------------------------------------------------------
-// Better Auth Core Models
-// Domain models (units, students, clearance, certificates) will be added next.
-// -----------------------------------------------------------------------------
+enum ClearanceType {
+  GRADUATION
+  WITHDRAWAL
+  ANNUAL
+  LOST_ID
+}
+
+enum StudentCategory {
+  REGULAR
+  EXTENSION
+  POSTGRADUATE
+  PHD
+}
+
+enum AcademicStatus {
+  ACTIVE
+  GRADUATING
+  DISMISSED
+  WITHDRAWN
+  CLEARED_GRADUATED
+}
+
+enum RequestStatus {
+  IN_SERVICE_CLEARANCE
+  IN_DEPT_ENTITY_CLEARANCE
+  PENDING_DEPT_HEAD
+  IN_SCHOOL_ENTITY_CLEARANCE
+  PENDING_SCHOOL_DEAN
+  PENDING_REGISTRAR
+  FINALIZED
+  CANCELLED
+}
+
+enum StepStatus {
+  LOCKED
+  PENDING
+  REJECTED
+  APPROVED
+}
+
+enum StageType {
+  SERVICE
+  DORMITORY
+  DEPT_ENTITY
+  DEPT_HEAD
+  SCHOOL_ENTITY
+  SCHOOL_DEAN
+  REGISTRAR
+}
+
+enum EntityOwnerType {
+  DEPARTMENT
+  SCHOOL
+}
+
+enum PrerequisiteType {
+  INSTRUCTION
+  LINK
+  DOCUMENT_UPLOAD
+  IMAGE_UPLOAD
+}
+
+enum PrerequisiteStatus {
+  PENDING_STUDENT
+  SUBMITTED
+  APPROVED
+  REJECTED
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+// =============================================================================
+// 1. IDENTITY, AUTHENTICATION (Better Auth) & INVITATIONS
+// =============================================================================
 
 model User {
-  id            String    @id @default(cuid())
-  name          String
-  email         String    @unique
-  emailVerified Boolean   @default(false) @map("email_verified")
-  image         String?
-  role          Role      @default(ROLE_STUDENT)
-  unitId        String?   @map("unit_id")
-  isActive      Boolean   @default(true) @map("is_active")
-  createdAt     DateTime  @default(now()) @map("created_at")
-  updatedAt     DateTime  @updatedAt @map("updated_at")
+  id             String  @id @default(cuid())
+  email          String  @unique
+  name           String
+  emailVerified  Boolean @default(false) @map("email_verified")
+  image          String?
+  phone          String?
+  officeLocation String? @map("office_location")
+  role           Role    @default(STUDENT)
+  isActive       Boolean @default(true) @map("is_active")
 
+  // Account lockout tracking (FR-AUTH-05: 5 failed attempts -> 15 min cooldown)
+  failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime? @map("locked_until")
+
+  // Explicit RBAC scope assignments (enforced server-side per BR-10)
+  // BR-11: Strict 1-to-1 link between student account and campus Student record
+  linkedStudentId String? @unique @map("linked_student_id")
+  serviceUnitId   String? @map("service_unit_id")
+  deptId          String? @map("dept_id")
+  schoolId        String? @map("school_id")
+  // BR-12: Partial unique index (WHERE entity_id IS NOT NULL AND is_active = true) added in SQL migration
+  entityId        String? @map("entity_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Scope relations
+  linkedStudent   Student?         @relation("UserStudentLink", fields: [linkedStudentId], references: [id], onDelete: SetNull)
+  serviceUnit     ServiceUnit?     @relation("ServiceUnitOfficers", fields: [serviceUnitId], references: [id], onDelete: SetNull)
+  department      Department?      @relation("DepartmentHeads", fields: [deptId], references: [id], onDelete: SetNull)
+  school          School?          @relation("SchoolDeans", fields: [schoolId], references: [id], onDelete: SetNull)
+  clearanceEntity ClearanceEntity? @relation("EntityValidators", fields: [entityId], references: [id], onDelete: SetNull)
+
+  // Better Auth relations
   sessions Session[]
   accounts Account[]
 
+  // Domain activity relations
+  sentInvitations         Invitation[]             @relation("InvitationSender")
+  acceptedInvitations     Invitation[]             @relation("InvitationAcceptor")
+  actedSteps              ClearanceStep[]          @relation("StepActor")
+  waivedSteps             ClearanceStep[]          @relation("StepWaiver")
+  checkedItems            StepChecklistResponse[]  @relation("ChecklistChecker")
+  createdHolds            StudentHold[]            @relation("HoldCreator")
+  resolvedHolds           StudentHold[]            @relation("HoldResolver")
+  finalizedRequests       ClearanceRequest[]       @relation("RequestFinalizer")
+  cancelledRequests       ClearanceRequest[]       @relation("RequestCanceller")
+  createdPrereqTemplates  PrerequisiteTemplate[]   @relation("PrereqTemplateCreator")
+  createdPrerequisites    RequestPrerequisite[]    @relation("RequestPrereqCreator")
+  reviewedPrerequisites   RequestPrerequisite[]    @relation("RequestPrereqReviewer")
+  prerequisiteSubmissions PrerequisiteSubmission[] @relation("PrereqSubmitter")
+  issuedCertificates      Certificate[]            @relation("CertificateIssuer")
+  notifications           Notification[]
+  auditLogs               AuditLog[]
+
   @@index([role])
-  @@index([unitId])
+  @@index([serviceUnitId])
+  @@index([deptId])
+  @@index([schoolId])
+  @@index([entityId])
+  @@index([isActive])
   @@map("users")
 }
 
@@ -76,6 +212,7 @@ model Account {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([providerId, accountId])
   @@index([userId])
   @@map("accounts")
 }
@@ -90,4 +227,517 @@ model Verification {
 
   @@index([identifier])
   @@map("verifications")
+}
+
+model Invitation {
+  id        String           @id @default(cuid())
+  email     String
+  role      Role
+  // SHA-256 hash of single-use 32-byte random token (never store raw token)
+  tokenHash String           @unique @map("token_hash")
+  status    InvitationStatus @default(PENDING)
+  expiresAt DateTime         @map("expires_at")
+
+  invitedById    String    @map("invited_by_id")
+  acceptedUserId String?   @map("accepted_user_id")
+  acceptedAt     DateTime? @map("accepted_at")
+  revokedAt      DateTime? @map("revoked_at")
+
+  // Target scope assigned upon acceptance
+  serviceUnitId String? @map("service_unit_id")
+  deptId        String? @map("dept_id")
+  schoolId      String? @map("school_id")
+  entityId      String? @map("entity_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  invitedBy    User             @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: Restrict)
+  acceptedUser User?            @relation("InvitationAcceptor", fields: [acceptedUserId], references: [id], onDelete: SetNull)
+  serviceUnit  ServiceUnit?     @relation(fields: [serviceUnitId], references: [id], onDelete: Restrict)
+  department   Department?      @relation(fields: [deptId], references: [id], onDelete: Restrict)
+  school       School?          @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  entity       ClearanceEntity? @relation(fields: [entityId], references: [id], onDelete: Restrict)
+
+  @@index([email, status])
+  @@index([entityId, status])
+  @@index([expiresAt])
+  @@map("invitations")
+}
+
+// =============================================================================
+// 2. ORGANIZATIONAL STRUCTURE, SERVICE UNITS & ROUTING (BR-06)
+// =============================================================================
+
+model School {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String   @unique
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  departments       Department[]
+  students          Student[]
+  deans             User[]            @relation("SchoolDeans")
+  invitations       Invitation[]
+  clearanceEntities ClearanceEntity[]
+  clearanceSteps    ClearanceStep[]
+
+  @@map("schools")
+}
+
+model Department {
+  id        String   @id @default(cuid())
+  schoolId  String   @map("school_id")
+  code      String
+  name      String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  school            School            @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  students          Student[]
+  heads             User[]            @relation("DepartmentHeads")
+  invitations       Invitation[]
+  clearanceEntities ClearanceEntity[]
+  clearanceSteps    ClearanceStep[]
+
+  @@unique([schoolId, code])
+  @@index([schoolId])
+  @@map("departments")
+}
+
+model ServiceUnit {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  name         String
+  description  String?
+  isDormitory  Boolean  @default(false) @map("is_dormitory")
+  isActive     Boolean  @default(true) @map("is_active")
+  displayOrder Int      @default(0) @map("display_order")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  officers         User[]                      @relation("ServiceUnitOfficers")
+  invitations      Invitation[]
+  routingRules     RoutingRule[]
+  rejectionReasons PredefinedRejectionReason[]
+  clearanceSteps   ClearanceStep[]
+  studentHolds     StudentHold[]
+
+  @@index([isActive, displayOrder])
+  @@map("service_units")
+}
+
+model RoutingRule {
+  id              String          @id @default(cuid())
+  studentCategory StudentCategory @map("student_category")
+  isDormResident  Boolean         @map("is_dorm_resident")
+  clearanceType   ClearanceType   @map("clearance_type")
+  serviceUnitId   String          @map("service_unit_id")
+  isRequired      Boolean         @default(true) @map("is_required")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  serviceUnit ServiceUnit @relation(fields: [serviceUnitId], references: [id], onDelete: Cascade)
+
+  @@unique([studentCategory, isDormResident, clearanceType, serviceUnitId])
+  @@index([serviceUnitId])
+  @@map("routing_rules")
+}
+
+model PredefinedRejectionReason {
+  id            String   @id @default(cuid())
+  // Null = global reason (e.g., "Other" with requiresNote = true)
+  serviceUnitId String?  @map("service_unit_id")
+  label         String
+  requiresNote  Boolean  @default(false) @map("requires_note")
+  isActive      Boolean  @default(true) @map("is_active")
+  sortOrder     Int      @default(0) @map("sort_order")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  serviceUnit    ServiceUnit?    @relation(fields: [serviceUnitId], references: [id], onDelete: Cascade)
+  clearanceSteps ClearanceStep[]
+
+  @@index([serviceUnitId, isActive])
+  @@map("predefined_rejection_reasons")
+}
+
+// =============================================================================
+// 3. CAMPUS STUDENT MIRROR (Accessed via StudentSyncService)
+// =============================================================================
+
+model Student {
+  id                  String          @id @default(cuid())
+  // Official university Student ID (e.g., UGR/12345/14). Strictly unchanged on LOST_ID replacement.
+  studentId           String          @unique @map("student_id")
+  fullName            String          @map("full_name")
+  category            StudentCategory
+  yearLevel           Int             @map("year_level")
+  schoolId            String          @map("school_id")
+  // Nullable until student joins a department (drives BR-03 / BR-04)
+  deptId              String?         @map("dept_id")
+  hasJoinedDepartment Boolean         @default(false) @map("has_joined_department")
+  isDormResident      Boolean         @default(false) @map("is_dorm_resident")
+  academicStatus      AcademicStatus  @default(ACTIVE) @map("academic_status")
+  exitFlag            Boolean         @default(false) @map("exit_flag")
+  importedAt          DateTime?       @map("imported_at")
+  createdAt           DateTime        @default(now()) @map("created_at")
+  updatedAt           DateTime        @updatedAt @map("updated_at")
+
+  school            School             @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  department        Department?        @relation(fields: [deptId], references: [id], onDelete: Restrict)
+  userAccount       User?              @relation("UserStudentLink")
+  clearanceRequests ClearanceRequest[]
+  holds             StudentHold[]
+
+  @@index([schoolId])
+  @@index([deptId])
+  @@index([category])
+  @@index([academicStatus])
+  @@map("students")
+}
+
+// =============================================================================
+// 4. DYNAMIC SUB-ENTITIES & CHECKLISTS (Dept & Pre-Dept School)
+// =============================================================================
+
+// Created/deactivated by DEPT_HEAD (own dept) or SCHOOL_DEAN (own school, pre-dept students).
+// Contents (EntityChecklistItem) and default presence rules are managed by the assigned ENTITY_VALIDATOR.
+model ClearanceEntity {
+  id                       String          @id @default(cuid())
+  ownerType                EntityOwnerType @map("owner_type")
+  // SQL CHECK enforces exactly one of dept_id (DEPARTMENT) or school_id (SCHOOL) is non-null
+  deptId                   String?         @map("dept_id")
+  schoolId                 String?         @map("school_id")
+  name                     String
+  description              String?
+  applicableClearanceTypes ClearanceType[] @default([GRADUATION, WITHDRAWAL, LOST_ID]) @map("applicable_clearance_types")
+  physicalPresenceRequired Boolean         @default(false) @map("physical_presence_required")
+  visitInstructions        String?         @map("visit_instructions")
+  isActive                 Boolean         @default(true) @map("is_active")
+  createdAt                DateTime        @default(now()) @map("created_at")
+  updatedAt                DateTime        @updatedAt @map("updated_at")
+
+  department     Department?           @relation(fields: [deptId], references: [id], onDelete: Restrict)
+  school         School?               @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  checklistItems EntityChecklistItem[]
+  validators     User[]                @relation("EntityValidators")
+  invitations    Invitation[]
+  clearanceSteps ClearanceStep[]
+
+  @@index([ownerType, deptId, isActive])
+  @@index([ownerType, schoolId, isActive])
+  @@map("clearance_entities")
+}
+
+// Managed by the entity's assigned ENTITY_VALIDATOR (e.g., Store -> "Tuta", "Screw", "Drawing Instrument").
+// Read-only to DEPT_HEAD / SCHOOL_DEAN; snapshotted into StepChecklistResponse per request.
+model EntityChecklistItem {
+  id          String   @id @default(cuid())
+  entityId    String   @map("entity_id")
+  label       String
+  description String?
+  isMandatory Boolean  @default(true) @map("is_mandatory")
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  entity        ClearanceEntity         @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  stepResponses StepChecklistResponse[]
+
+  @@index([entityId, isActive, sortOrder])
+  @@map("entity_checklist_items")
+}
+
+// =============================================================================
+// 5. CLEARANCE REQUESTS, WORKFLOW STEPS, CHECKLIST SNAPSHOTS & HOLDS
+// =============================================================================
+
+model ClearanceRequest {
+  id            String        @id @default(cuid())
+  studentId     String        @map("student_id")
+  clearanceType ClearanceType @map("clearance_type")
+  academicTerm  String        @map("academic_term")
+  // BR-01: Partial unique index on (student_id, clearance_type, academic_term)
+  // WHERE overall_status NOT IN ('FINALIZED', 'CANCELLED') added in SQL migration
+  overallStatus RequestStatus @default(IN_SERVICE_CLEARANCE) @map("overall_status")
+  currentStage  StageType     @default(SERVICE) @map("current_stage")
+  remarks       String?
+  submittedAt   DateTime      @default(now()) @map("submitted_at")
+  finalizedAt   DateTime?     @map("finalized_at")
+  finalizedById String?       @map("finalized_by_id")
+  cancelledAt   DateTime?     @map("cancelled_at")
+  cancelledById String?       @map("cancelled_by_id")
+  cancelReason  String?       @map("cancel_reason")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  student       Student               @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  finalizedBy   User?                 @relation("RequestFinalizer", fields: [finalizedById], references: [id], onDelete: SetNull)
+  cancelledBy   User?                 @relation("RequestCanceller", fields: [cancelledById], references: [id], onDelete: SetNull)
+  steps         ClearanceStep[]
+  prerequisites RequestPrerequisite[]
+  certificate   Certificate?
+
+  @@index([studentId, createdAt])
+  @@index([overallStatus, currentStage])
+  @@index([clearanceType, academicTerm])
+  @@map("clearance_requests")
+}
+
+model ClearanceStep {
+  id         String    @id @default(cuid())
+  requestId  String    @map("request_id")
+  stageType  StageType @map("stage_type")
+  stageOrder Int       @map("stage_order")
+
+  // Scope target (exactly matching stageType; partial unique indexes in SQL migration)
+  serviceUnitId String? @map("service_unit_id")
+  entityId      String? @map("entity_id")
+  deptId        String? @map("dept_id")
+  schoolId      String? @map("school_id")
+
+  status StepStatus @default(PENDING)
+
+  // Dynamic entity physical presence & offline dorm proctor paper tracking
+  physicalPresenceRequired   Boolean   @default(false) @map("physical_presence_required")
+  physicalPresenceNote       String?   @map("physical_presence_note")
+  physicalPresenceVerifiedAt DateTime? @map("physical_presence_verified_at")
+  proctorPaperVerified       Boolean   @default(false) @map("proctor_paper_verified")
+
+  // Decision & dual recovery details
+  rejectionReasonId   String?   @map("rejection_reason_id")
+  comment             String?
+  studentResubmitNote String?   @map("student_resubmit_note")
+  resubmittedAt       DateTime? @map("resubmitted_at")
+  actedById           String?   @map("acted_by_id")
+  actedAt             DateTime? @map("acted_at")
+
+  // Soft-deactivated entity waiver (FR-ENT-04)
+  waivedById   String?   @map("waived_by_id")
+  waivedReason String?   @map("waived_reason")
+  waivedAt     DateTime? @map("waived_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  request            ClearanceRequest           @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  serviceUnit        ServiceUnit?               @relation(fields: [serviceUnitId], references: [id], onDelete: Restrict)
+  entity             ClearanceEntity?           @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  department         Department?                @relation(fields: [deptId], references: [id], onDelete: Restrict)
+  school             School?                    @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  rejectionReason    PredefinedRejectionReason? @relation(fields: [rejectionReasonId], references: [id], onDelete: SetNull)
+  actedBy            User?                      @relation("StepActor", fields: [actedById], references: [id], onDelete: SetNull)
+  waivedBy           User?                      @relation("StepWaiver", fields: [waivedById], references: [id], onDelete: SetNull)
+  checklistResponses StepChecklistResponse[]
+
+  @@index([requestId, status])
+  @@index([serviceUnitId, status])
+  @@index([entityId, status])
+  @@index([deptId, status])
+  @@index([schoolId, status])
+  @@index([stageType, status])
+  @@map("clearance_steps")
+}
+
+model StepChecklistResponse {
+  id                  String    @id @default(cuid())
+  stepId              String    @map("step_id")
+  sourceItemId        String?   @map("source_item_id")
+  // Snapshots guarantee historical accuracy when entity templates change
+  labelSnapshot       String    @map("label_snapshot")
+  descriptionSnapshot String?   @map("description_snapshot")
+  isMandatorySnapshot Boolean   @default(true) @map("is_mandatory_snapshot")
+  sortOrderSnapshot   Int       @default(0) @map("sort_order_snapshot")
+  isChecked           Boolean   @default(false) @map("is_checked")
+  note                String?
+  checkedById         String?   @map("checked_by_id")
+  checkedAt           DateTime? @map("checked_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  step       ClearanceStep        @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  sourceItem EntityChecklistItem? @relation(fields: [sourceItemId], references: [id], onDelete: SetNull)
+  checkedBy  User?                @relation("ChecklistChecker", fields: [checkedById], references: [id], onDelete: SetNull)
+
+  @@index([stepId])
+  @@map("step_checklist_responses")
+}
+
+model StudentHold {
+  id              String    @id @default(cuid())
+  studentId       String    @map("student_id")
+  serviceUnitId   String    @map("service_unit_id")
+  reason          String
+  // Exact decimal precision for ETB fines; SQL CHECK enforces >= 0
+  amountEtb       Decimal?  @map("amount_etb") @db.Decimal(10, 2)
+  // Physical replacement policy for Dormitory assets (BR-08)
+  replacementItem String?   @map("replacement_item")
+  isResolved      Boolean   @default(false) @map("is_resolved")
+  resolvedAt      DateTime? @map("resolved_at")
+  resolvedById    String?   @map("resolved_by_id")
+  resolutionNote  String?   @map("resolution_note")
+  createdById     String    @map("created_by_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  student     Student     @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  serviceUnit ServiceUnit @relation(fields: [serviceUnitId], references: [id], onDelete: Restrict)
+  createdBy   User        @relation("HoldCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  resolvedBy  User?       @relation("HoldResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  // Powers BR-07 hold-blocking guard
+  @@index([studentId, serviceUnitId, isResolved])
+  @@index([serviceUnitId, isResolved])
+  @@map("student_holds")
+}
+
+// =============================================================================
+// 6. REGISTRAR PREREQUISITE EXCHANGE & VERSIONED UPLOADS
+// =============================================================================
+
+model PrerequisiteTemplate {
+  id            String           @id @default(cuid())
+  clearanceType ClearanceType    @map("clearance_type")
+  title         String
+  instructions  String?
+  type          PrerequisiteType
+  externalUrl   String?          @map("external_url")
+  isMandatory   Boolean          @default(true) @map("is_mandatory")
+  sortOrder     Int              @default(0) @map("sort_order")
+  isActive      Boolean          @default(true) @map("is_active")
+  createdById   String           @map("created_by_id")
+  createdAt     DateTime         @default(now()) @map("created_at")
+  updatedAt     DateTime         @updatedAt @map("updated_at")
+
+  createdBy User                  @relation("PrereqTemplateCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  instances RequestPrerequisite[]
+
+  @@index([clearanceType, isActive, sortOrder])
+  @@map("prerequisite_templates")
+}
+
+model RequestPrerequisite {
+  id            String             @id @default(cuid())
+  requestId     String             @map("request_id")
+  templateId    String?            @map("template_id")
+  title         String
+  instructions  String?
+  type          PrerequisiteType
+  externalUrl   String?            @map("external_url")
+  isMandatory   Boolean            @default(true) @map("is_mandatory")
+  status        PrerequisiteStatus @default(PENDING_STUDENT)
+  reviewComment String?            @map("review_comment")
+  reviewedById  String?            @map("reviewed_by_id")
+  reviewedAt    DateTime?          @map("reviewed_at")
+  createdById   String             @map("created_by_id")
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+
+  request     ClearanceRequest         @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  template    PrerequisiteTemplate?    @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  reviewedBy  User?                    @relation("RequestPrereqReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  createdBy   User                     @relation("RequestPrereqCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  submissions PrerequisiteSubmission[]
+
+  @@index([requestId, status])
+  @@map("request_prerequisites")
+}
+
+model PrerequisiteSubmission {
+  id               String   @id @default(cuid())
+  prerequisiteId   String   @map("prerequisite_id")
+  version          Int
+  studentNote      String?  @map("student_note")
+  // Randomized UUID key managed by StorageAdapter (BR-13)
+  fileStorageKey   String?  @map("file_storage_key")
+  originalFilename String?  @map("original_filename")
+  mimeType         String?  @map("mime_type")
+  sizeBytes        Int?     @map("size_bytes")
+  submittedById    String   @map("submitted_by_id")
+  submittedAt      DateTime @default(now()) @map("submitted_at")
+
+  prerequisite RequestPrerequisite @relation(fields: [prerequisiteId], references: [id], onDelete: Cascade)
+  submittedBy  User                @relation("PrereqSubmitter", fields: [submittedById], references: [id], onDelete: Restrict)
+
+  @@unique([prerequisiteId, version])
+  @@map("prerequisite_submissions")
+}
+
+// =============================================================================
+// 7. CERTIFICATES, NOTIFICATIONS (OUTBOX) & IMMUTABLE AUDIT LOGS
+// =============================================================================
+
+model Certificate {
+  id              String   @id @default(cuid())
+  requestId       String   @unique @map("request_id")
+  certificateCode String   @unique @map("certificate_code")
+  pdfStorageKey   String   @map("pdf_storage_key")
+  issuedAt        DateTime @default(now()) @map("issued_at")
+  issuedById      String   @map("issued_by_id")
+
+  // Immutable snapshots for safe public QR verification
+  studentNameSnapshot   String          @map("student_name_snapshot")
+  studentIdSnapshot     String          @map("student_id_snapshot")
+  departmentSnapshot    String?         @map("department_snapshot")
+  schoolSnapshot        String          @map("school_snapshot")
+  categorySnapshot      StudentCategory @map("category_snapshot")
+  clearanceTypeSnapshot ClearanceType   @map("clearance_type_snapshot")
+  academicTermSnapshot  String          @map("academic_term_snapshot")
+  summaryJson           Json            @map("summary_json")
+
+  request  ClearanceRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  issuedBy User             @relation("CertificateIssuer", fields: [issuedById], references: [id], onDelete: Restrict)
+
+  @@map("certificates")
+}
+
+model Notification {
+  id              String              @id @default(cuid())
+  recipientUserId String?             @map("recipient_user_id")
+  recipientEmail  String              @map("recipient_email")
+  channel         NotificationChannel @default(EMAIL)
+  eventType       String              @map("event_type")
+  subject         String
+  payloadJson     Json                @map("payload_json")
+  status          NotificationStatus  @default(QUEUED)
+  attempts        Int                 @default(0)
+  nextRetryAt     DateTime?           @map("next_retry_at")
+  sentAt          DateTime?           @map("sent_at")
+  lastError       String?             @map("last_error")
+  createdAt       DateTime            @default(now()) @map("created_at")
+  updatedAt       DateTime            @updatedAt @map("updated_at")
+
+  recipientUser User? @relation(fields: [recipientUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, nextRetryAt])
+  @@index([recipientUserId, createdAt])
+  @@map("notifications")
+}
+
+// Append-only audit trail (SQL trigger blocks UPDATE/DELETE per DR-03 / FR-SYS-02)
+model AuditLog {
+  id           String   @id @default(cuid())
+  actorId      String?  @map("actor_id")
+  actorRole    Role?    @map("actor_role")
+  action       String
+  entityType   String   @map("entity_type")
+  entityId     String   @map("entity_id")
+  oldValueJson Json?    @map("old_value_json")
+  newValueJson Json?    @map("new_value_json")
+  ipAddress    String?  @map("ip_address")
+  userAgent    String?  @map("user_agent")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
 }

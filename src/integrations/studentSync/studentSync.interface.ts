@@ -1,0 +1,52 @@
+import type { AcademicStatus, Prisma, StudentCategory } from '@prisma/client';
+
+export interface StudentRecord {
+  id: string;
+  studentId: string;
+  fullName: string;
+  category: StudentCategory;
+  yearLevel: number;
+  schoolId: string;
+  deptId: string | null;
+  hasJoinedDepartment: boolean;
+  isDormResident: boolean;
+  academicStatus: AcademicStatus;
+  exitFlag: boolean;
+}
+
+export interface StudentVerificationResult {
+  matched: boolean;
+  student?: StudentRecord;
+  reason?: 'NOT_FOUND' | 'NAME_MISMATCH';
+}
+
+export interface UpsertStudentInput {
+  studentId: string;
+  fullName: string;
+  category: StudentCategory;
+  yearLevel: number;
+  schoolId: string;
+  deptId: string | null;
+  hasJoinedDepartment: boolean;
+  isDormResident: boolean;
+  academicStatus: AcademicStatus;
+}
+
+/**
+ * Abstraction over ASTU's student information system.
+ * MVP reads/updates the local PostgreSQL mirror; future versions swap in the live EStudent REST API.
+ */
+export interface StudentSyncService {
+  verifyStudentIdentity(studentId: string, fullName: string): Promise<StudentVerificationResult>;
+  getStudentByUniversityId(studentId: string): Promise<StudentRecord | null>;
+  getStudentById(id: string): Promise<StudentRecord | null>;
+  updateStudentExitStatus(
+    id: string,
+    update: { academicStatus: AcademicStatus; exitFlag?: boolean },
+    tx?: Prisma.TransactionClient,
+  ): Promise<StudentRecord>;
+  upsertStudentsBatch(
+    rows: UpsertStudentInput[],
+    tx?: Prisma.TransactionClient,
+  ): Promise<{ created: number; updated: number }>;
+}

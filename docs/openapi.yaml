@@ -1,10 +1,16 @@
 openapi: 3.0.3
 info:
   title: ASTU SCEMS API
-  version: 0.1.0
+  version: 0.2.0
   description: |
-    REST API for the ASTU Student Clearance and Exit Management System (SCEMS).
-    Authentication endpoints are served by Better Auth under `/api/auth/*`.
+    REST API contract for the **ASTU Student Clearance and Exit Management System (SCEMS)**,
+    aligned with Refined SRS v2.0 (`ASTU-SCEMS-SRS-002`).
+
+    Authentication and session endpoints are served by Better Auth under `/api/auth/*`
+    (interactive reference available at `/api/auth/reference` when `ENABLE_API_DOCS=true`).
+
+    **Note:** Endpoints marked below define the approved v2.0 API baseline and will be
+    implemented incrementally starting in Phase 1 (after database model redesign).
 
 servers:
   - url: http://localhost:5000
@@ -12,201 +18,363 @@ servers:
 
 tags:
   - name: Health
-  - name: Users
-  - name: Students
-  - name: Units
-  - name: Clearance
+  - name: Auth & Identity
+  - name: Invitations
+  - name: Student Clearance
+  - name: Officer Queues
+  - name: Holds & Reasons
+  - name: Dynamic Entities
+  - name: Prerequisites
   - name: Certificates
-  - name: Reports
+  - name: Admin & Org
+  - name: Reports & Audit
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: better-auth.session_token
+      description: HttpOnly session cookie managed by Better Auth.
+
+  schemas:
+    Role:
+      type: string
+      enum:
+        - STUDENT
+        - SERVICE_OFFICER
+        - DORMITORY_OFFICER
+        - ENTITY_VALIDATOR
+        - DEPT_HEAD
+        - SCHOOL_DEAN
+        - REGISTRAR
+        - ADMIN
+
+    ClearanceType:
+      type: string
+      enum: [GRADUATION, WITHDRAWAL, ANNUAL, LOST_ID]
+
+    StudentCategory:
+      type: string
+      enum: [REGULAR, EXTENSION, POSTGRADUATE, PHD]
+
+    AcademicStatus:
+      type: string
+      enum: [ACTIVE, GRADUATING, DISMISSED, WITHDRAWN, CLEARED_GRADUATED]
+
+    RequestStatus:
+      type: string
+      enum:
+        - IN_SERVICE_CLEARANCE
+        - IN_DEPT_ENTITY_CLEARANCE
+        - PENDING_DEPT_HEAD
+        - IN_SCHOOL_ENTITY_CLEARANCE
+        - PENDING_SCHOOL_DEAN
+        - PENDING_REGISTRAR
+        - FINALIZED
+        - CANCELLED
+
+    StepStatus:
+      type: string
+      enum: [LOCKED, PENDING, REJECTED, APPROVED]
+
+    PrerequisiteType:
+      type: string
+      enum: [INSTRUCTION, LINK, DOCUMENT_UPLOAD, IMAGE_UPLOAD]
+
+    PrerequisiteStatus:
+      type: string
+      enum: [PENDING_STUDENT, SUBMITTED, APPROVED, REJECTED]
+
+    ErrorResponse:
+      type: object
+      required: [success, error]
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+            details: {}
+
+    PaginationMeta:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        pageSize:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          example: 120
+
+security:
+  - cookieAuth: []
 
 paths:
   /health:
     get:
       tags: [Health]
-      summary: Health check
+      security: []
+      summary: Service health check
       responses:
         '200':
           description: API is running
 
-  /api/v1/users:
+  /api/v1:
     get:
-      tags: [Users]
-      summary: List all user accounts (Admin only)
+      tags: [Health]
+      security: []
+      summary: API metadata
       responses:
         '200':
-          description: List of users
+          description: API version and documentation links
+
+  /api/v1/auth/me:
+    get:
+      tags: [Auth & Identity]
+      summary: Get authenticated user profile, scope assignments, and identity-link status
+      responses:
+        '200':
+          description: Authenticated user profile
         '401':
           description: Unauthorized
-        '403':
-          description: Forbidden
 
-  /api/v1/users/{id}:
-    get:
-      tags: [Users]
-      summary: Get a user account by ID (Admin only)
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: User details
-        '404':
-          description: User not found
-
-  /api/v1/users/{id}/access:
-    patch:
-      tags: [Users]
-      summary: Update user role, assigned unit, or active status (Admin only)
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                role:
-                  type: string
-                  enum:
-                    - ROLE_STUDENT
-                    - ROLE_SERVICE_OFFICER
-                    - ROLE_DORM_OFFICER
-                    - ROLE_DEPT_OFFICER
-                    - ROLE_SCHOOL_OFFICER
-                    - ROLE_REGISTRAR
-                    - ROLE_ADMIN
-                unitId:
-                  type: string
-                  nullable: true
-                isActive:
-                  type: boolean
-      responses:
-        '200':
-          description: Updated user
-
-  /api/v1/students:
-    get:
-      tags: [Students]
-      summary: List student records (Admin / Registrar)
-      responses:
-        '200':
-          description: List of students
+  /api/v1/auth/register-student:
     post:
-      tags: [Students]
-      summary: Create a student record (Admin only)
+      tags: [Auth & Identity]
+      security: []
+      summary: Self-register student account after verifying Student ID against campus mirror
+      description: Enforces 1-to-1 Student ID uniqueness (BR-11) before account creation and signs in the student.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required:
-                - universityId
-                - fullName
-                - category
-                - yearLevel
-                - deptId
-                - schoolId
+              required: [email, password, fullName, studentId]
               properties:
-                universityId:
+                email:
                   type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
                 fullName:
                   type: string
-                userId:
+                studentId:
                   type: string
-                category:
+                  example: UGR/10001/14
+                phone:
                   type: string
-                  enum:
-                    - REGULAR_ON_CAMPUS
-                    - REGULAR_OFF_CAMPUS
-                    - EXTENSION
-                    - POSTGRADUATE
-                    - PHD
-                yearLevel:
-                  type: integer
-                  minimum: 1
-                  maximum: 10
-                deptId:
-                  type: string
-                schoolId:
-                  type: string
-                isDormResident:
-                  type: boolean
-                academicStatus:
-                  type: string
-                  enum: [ACTIVE, GRADUATING, DISMISSED, WITHDRAWN, CLEARED_GRADUATED]
       responses:
         '201':
-          description: Created student
+          description: Student registered and signed in
+        '400':
+          description: Identity verification failed or invalid input
+        '409':
+          description: Student ID or email already linked/registered
 
-  /api/v1/students/{id}:
-    get:
-      tags: [Students]
-      summary: Get student details by ID (Admin / Registrar)
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Student details
-        '404':
-          description: Student not found
-
-  /api/v1/units:
-    get:
-      tags: [Units]
-      summary: List clearance units
-      responses:
-        '200':
-          description: List of units
+  /api/v1/students/verify-identity:
     post:
-      tags: [Units]
-      summary: Create a clearance unit (Admin only)
+      tags: [Auth & Identity]
+      summary: Link authenticated student account to campus Student ID (1-to-1)
+      description: Required after Google OAuth first sign-in or unlinked email sign-up (BR-11).
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [code, name, unitType]
+              required: [studentId, fullName]
               properties:
-                code:
+                studentId:
+                  type: string
+                  example: UGR/12345/14
+                fullName:
+                  type: string
+      responses:
+        '200':
+          description: Identity verified and linked
+        '409':
+          description: Student ID already linked to another account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/invitations:
+    get:
+      tags: [Invitations]
+      summary: List invitations scoped to caller (Admin all; Dept Head dept; School Dean school)
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [PENDING, ACCEPTED, REVOKED, EXPIRED]
+        - in: query
+          name: role
+          schema:
+            $ref: '#/components/schemas/Role'
+        - in: query
+          name: page
+          schema:
+            type: integer
+            default: 1
+        - in: query
+          name: pageSize
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Paginated invitations list
+    post:
+      tags: [Invitations]
+      summary: Create a 72-hour single-use staff invitation (Admin / Dept Head / School Dean)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email:
+                  type: string
+                  format: email
+                role:
+                  $ref: '#/components/schemas/Role'
+                serviceUnitId:
+                  type: string
+                  nullable: true
+                deptId:
+                  type: string
+                  nullable: true
+                schoolId:
+                  type: string
+                  nullable: true
+                entityId:
+                  type: string
+                  nullable: true
+      responses:
+        '201':
+          description: Invitation created and email queued
+        '409':
+          description: Duplicate active validator assignment (BR-12) or pending invite
+
+  /api/v1/invitations/preview/{token}:
+    get:
+      tags: [Invitations]
+      security: []
+      summary: Preview a pending invitation token before accepting
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Invitation metadata
+        '404':
+          description: Invalid, expired, or revoked token
+
+  /api/v1/invitations/accept:
+    post:
+      tags: [Invitations]
+      security: []
+      summary: Accept a 72-hour invitation token and set password/profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password, name]
+              properties:
+                token:
                   type: string
                 name:
                   type: string
-                unitType:
+                password:
                   type: string
-                  enum: [SERVICE, DEPARTMENT, SCHOOL, REGISTRAR]
-                parentUnitId:
+                  minLength: 8
+                phone:
                   type: string
-                  nullable: true
+                officeLocation:
+                  type: string
       responses:
         '201':
-          description: Created unit
+          description: Staff account activated
 
-  /api/v1/clearance/me:
-    get:
-      tags: [Clearance]
-      summary: List authenticated student's clearance requests
+  /api/v1/invitations/{id}/resend:
+    post:
+      tags: [Invitations]
+      summary: Resend invitation (invalidates previous token)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
       responses:
         '200':
-          description: Student clearance requests
+          description: New invitation token issued
 
-  /api/v1/clearance:
+  /api/v1/invitations/{id}/revoke:
     post:
-      tags: [Clearance]
-      summary: Submit a new clearance request (Student only)
+      tags: [Invitations]
+      summary: Revoke a pending invitation
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Invitation revoked
+
+  /api/v1/invitations/{id}/replace:
+    put:
+      tags: [Invitations]
+      summary: Replace invitee email and issue a fresh token
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Invitation replaced
+
+  /api/v1/clearance/requests:
+    post:
+      tags: [Student Clearance]
+      summary: Submit a new clearance request (Verified Student only)
       requestBody:
         required: true
         content:
@@ -216,8 +384,7 @@ paths:
               required: [clearanceType, academicTerm]
               properties:
                 clearanceType:
-                  type: string
-                  enum: [GRADUATION, WITHDRAWAL, ANNUAL, LOST_ID]
+                  $ref: '#/components/schemas/ClearanceType'
                 academicTerm:
                   type: string
                   example: 2026-2027-S1
@@ -225,20 +392,135 @@ paths:
                   type: string
       responses:
         '201':
-          description: Created clearance request
+          description: Clearance request created with Stage 1 steps
+        '409':
+          description: Duplicate active request or ineligible status (BR-01)
 
-  /api/v1/clearance/queue:
+  /api/v1/clearance/requests/me:
     get:
-      tags: [Clearance]
-      summary: Get officer queue for the authenticated officer's unit
+      tags: [Student Clearance]
+      summary: List authenticated student's clearance requests
       responses:
         '200':
-          description: Pending/rejected clearance steps assigned to the officer's unit
+          description: Student clearance requests
 
-  /api/v1/clearance/steps/{stepId}/decision:
-    patch:
-      tags: [Clearance]
-      summary: Approve or reject a clearance step (comment required when rejecting)
+  /api/v1/clearance/requests/{id}:
+    get:
+      tags: [Student Clearance]
+      summary: Get details for a clearance request (owner or authorized staff)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Request details including steps, checklists, holds, and prerequisites
+
+  /api/v1/clearance/steps/{stepId}/resubmit:
+    post:
+      tags: [Student Clearance]
+      summary: Resubmit a rejected step (Student only)
+      parameters:
+        - in: path
+          name: stepId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+      responses:
+        '200':
+          description: Step reset from REJECTED to PENDING
+
+  /api/v1/officer/queue:
+    get:
+      tags: [Officer Queues]
+      summary: Scoped queue for Service Officer, Dorm Officer, Validator, Dept Head, or School Dean
+      parameters:
+        - in: query
+          name: status
+          schema:
+            $ref: '#/components/schemas/StepStatus'
+        - in: query
+          name: search
+          schema:
+            type: string
+        - in: query
+          name: page
+          schema:
+            type: integer
+            default: 1
+        - in: query
+          name: pageSize
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Paginated scoped clearance steps
+
+  /api/v1/clearance/steps/{stepId}/approve:
+    post:
+      tags: [Officer Queues]
+      summary: Approve a clearance step (supports PENDING or direct REJECTED -> APPROVED)
+      parameters:
+        - in: path
+          name: stepId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                proctorPaperVerified:
+                  type: boolean
+      responses:
+        '200':
+          description: Step approved and workflow advanced if stage complete
+        '409':
+          description: Blocked by active holds (BR-07) or unchecked mandatory checklist items (BR-15)
+
+  /api/v1/clearance/steps/{stepId}/reject:
+    post:
+      tags: [Officer Queues]
+      summary: Reject a clearance step with predefined reason and/or comment (BR-09)
+      parameters:
+        - in: path
+          name: stepId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rejectionReasonId:
+                  type: string
+                comment:
+                  type: string
+      responses:
+        '200':
+          description: Step rejected and student notified
+
+  /api/v1/clearance/steps/{stepId}/physical-presence:
+    post:
+      tags: [Officer Queues]
+      summary: Flag physical presence requirement on an entity step
       parameters:
         - in: path
           name: stepId
@@ -251,21 +533,34 @@ paths:
           application/json:
             schema:
               type: object
-              required: [decision]
+              required: [required]
               properties:
-                decision:
-                  type: string
-                  enum: [APPROVED, REJECTED]
-                comment:
+                required:
+                  type: boolean
+                note:
                   type: string
       responses:
         '200':
-          description: Step decision recorded
+          description: Physical presence updated
 
-  /api/v1/clearance/steps/{stepId}/resubmit:
+  /api/v1/clearance/steps/{stepId}/checklist:
+    put:
+      tags: [Officer Queues]
+      summary: Update interactive checklist responses for an entity step
+      parameters:
+        - in: path
+          name: stepId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Checklist updated
+
+  /api/v1/clearance/steps/{stepId}/waive:
     post:
-      tags: [Clearance]
-      summary: Resubmit a rejected clearance step (Student only)
+      tags: [Dynamic Entities]
+      summary: Waive a deactivated entity step with mandatory reason (Dept Head / School Dean)
       parameters:
         - in: path
           name: stepId
@@ -273,21 +568,292 @@ paths:
           schema:
             type: string
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [reason]
               properties:
-                comment:
+                reason:
                   type: string
       responses:
         '200':
-          description: Step reset to PENDING
+          description: Step waived and audit logged
+
+  /api/v1/holds:
+    get:
+      tags: [Holds & Reasons]
+      summary: List student holds scoped to officer's unit (or all for Admin)
+      responses:
+        '200':
+          description: Student holds
+    post:
+      tags: [Holds & Reasons]
+      summary: Create a hold/obligation (Service/Dorm Officer or Admin)
+      responses:
+        '201':
+          description: Hold created
+
+  /api/v1/holds/{id}/resolve:
+    patch:
+      tags: [Holds & Reasons]
+      summary: Mark a hold as resolved
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Hold resolved
+
+  /api/v1/rejection-reasons:
+    get:
+      tags: [Holds & Reasons]
+      summary: List predefined rejection reasons
+      responses:
+        '200':
+          description: Predefined reasons
+    post:
+      tags: [Holds & Reasons]
+      summary: Create a predefined rejection reason
+      responses:
+        '201':
+          description: Reason created
+
+  /api/v1/entities:
+    get:
+      tags: [Dynamic Entities]
+      summary: List dynamic entities scoped to Dept Head or School Dean
+      responses:
+        '200':
+          description: Dynamic entities
+    post:
+      tags: [Dynamic Entities]
+      summary: Create a dynamic entity (Dept Head / School Dean); validator defines items later
+      responses:
+        '201':
+          description: Entity created
+
+  /api/v1/entities/{id}/items:
+    get:
+      tags: [Dynamic Entities]
+      summary: List entity content/checklist items (assigned Validator, or read-only Head/Dean)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Checklist/content items
+    post:
+      tags: [Dynamic Entities]
+      summary: Add a content/checklist item to own entity (assigned Entity Validator only)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label]
+              properties:
+                label:
+                  type: string
+                  example: Drawing Instrument
+                description:
+                  type: string
+                isMandatory:
+                  type: boolean
+                  default: true
+                sortOrder:
+                  type: integer
+                  default: 0
+      responses:
+        '201':
+          description: Item added
+
+  /api/v1/entities/{id}/items/{itemId}:
+    patch:
+      tags: [Dynamic Entities]
+      summary: Update a content/checklist item (assigned Entity Validator only)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: itemId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Item updated
+    delete:
+      tags: [Dynamic Entities]
+      summary: Soft-deactivate a content/checklist item (assigned Entity Validator only)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: itemId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Item deactivated
+
+  /api/v1/entities/{id}:
+    patch:
+      tags: [Dynamic Entities]
+      summary: Update a dynamic entity (Head/Dean for metadata; Validator for default presence/instructions)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Entity updated
+    delete:
+      tags: [Dynamic Entities]
+      summary: Soft-deactivate a dynamic entity
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Entity deactivated
+
+  /api/v1/prerequisite-templates:
+    get:
+      tags: [Prerequisites]
+      summary: List Registrar prerequisite templates
+      responses:
+        '200':
+          description: Templates
+    post:
+      tags: [Prerequisites]
+      summary: Create a prerequisite template (Registrar)
+      responses:
+        '201':
+          description: Template created
+
+  /api/v1/clearance/requests/{id}/prerequisites:
+    post:
+      tags: [Prerequisites]
+      summary: Add an ad-hoc prerequisite item to a request (Registrar)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Prerequisite item added
+
+  /api/v1/prerequisites/{id}/submit:
+    post:
+      tags: [Prerequisites]
+      summary: Submit/upload fulfillment for a prerequisite item (Student, multipart/form-data)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Submission recorded
+
+  /api/v1/prerequisites/{id}/files/{submissionId}:
+    get:
+      tags: [Prerequisites]
+      summary: Securely download uploaded prerequisite file (owner Student or Registrar)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: submissionId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: File stream
+
+  /api/v1/prerequisites/{id}/review:
+    post:
+      tags: [Prerequisites]
+      summary: Approve or reject a prerequisite submission (Registrar)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Review recorded
+
+  /api/v1/clearance/requests/{id}/finalize:
+    post:
+      tags: [Certificates]
+      summary: Finalize clearance and generate QR-verified PDF certificate (Registrar)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Request finalized and certificate issued
+        '409':
+          description: Prior steps or mandatory prerequisites incomplete (BR-14)
+
+  /api/v1/certificates/{requestId}/download:
+    get:
+      tags: [Certificates]
+      summary: Download generated PDF clearance certificate (owner Student / Registrar)
+      parameters:
+        - in: path
+          name: requestId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: PDF certificate stream
 
   /api/v1/certificates/verify/{code}:
     get:
       tags: [Certificates]
-      summary: Publicly verify a Digital Clearance Certificate by code
+      security: []
+      summary: Publicly verify a Digital Clearance Certificate (rate-limited, sanitized)
       parameters:
         - in: path
           name: code
@@ -300,25 +866,129 @@ paths:
         '404':
           description: Invalid certificate code
 
-  /api/v1/reports/summary:
+  /api/v1/admin/schools:
     get:
-      tags: [Reports]
-      summary: Clearance summary counts (Registrar / Admin)
-      parameters:
-        - in: query
-          name: clearanceType
-          schema:
-            type: string
-            enum: [GRADUATION, WITHDRAWAL, ANNUAL, LOST_ID]
-        - in: query
-          name: overallStatus
-          schema:
-            type: string
-            enum: [PENDING, APPROVED, REJECTED, FINALIZED]
-        - in: query
-          name: academicTerm
-          schema:
-            type: string
+      tags: [Admin & Org]
+      summary: List schools
       responses:
         '200':
-          description: Summary metrics
+          description: Schools list
+    post:
+      tags: [Admin & Org]
+      summary: Create school (Admin)
+      responses:
+        '201':
+          description: School created
+
+  /api/v1/admin/departments:
+    get:
+      tags: [Admin & Org]
+      summary: List departments
+      responses:
+        '200':
+          description: Departments list
+    post:
+      tags: [Admin & Org]
+      summary: Create department (Admin)
+      responses:
+        '201':
+          description: Department created
+
+  /api/v1/admin/service-units:
+    get:
+      tags: [Admin & Org]
+      summary: List configurable service units
+      responses:
+        '200':
+          description: Service units list
+    post:
+      tags: [Admin & Org]
+      summary: Create service unit (Admin)
+      responses:
+        '201':
+          description: Service unit created
+
+  /api/v1/admin/routing-rules:
+    get:
+      tags: [Admin & Org]
+      summary: List BR-06 workflow routing rules
+      responses:
+        '200':
+          description: Routing rules
+    post:
+      tags: [Admin & Org]
+      summary: Create or update routing rule (Admin)
+      responses:
+        '200':
+          description: Routing rule saved
+
+  /api/v1/admin/users:
+    get:
+      tags: [Admin & Org]
+      summary: List user accounts (Admin)
+      responses:
+        '200':
+          description: Users list
+
+  /api/v1/admin/imports/students/preview:
+    post:
+      tags: [Admin & Org]
+      summary: Dry-run CSV/XLSX validation for student roster import (Admin)
+      responses:
+        '200':
+          description: Validation preview and row-level errors
+
+  /api/v1/admin/imports/students/commit:
+    post:
+      tags: [Admin & Org]
+      summary: Commit validated student roster import (Admin)
+      responses:
+        '200':
+          description: Students upserted
+
+  /api/v1/admin/imports/holds/preview:
+    post:
+      tags: [Admin & Org]
+      summary: Dry-run CSV/XLSX validation for initial holds import (Admin)
+      responses:
+        '200':
+          description: Validation preview and row-level errors
+
+  /api/v1/admin/imports/holds/commit:
+    post:
+      tags: [Admin & Org]
+      summary: Commit validated initial holds import (Admin)
+      responses:
+        '200':
+          description: Holds imported
+
+  /api/v1/reports/dashboard:
+    get:
+      tags: [Reports & Audit]
+      summary: Monitoring dashboard and bottleneck counts (Registrar / Admin / scoped Head & Dean)
+      responses:
+        '200':
+          description: Dashboard metrics
+
+  /api/v1/reports/export:
+    get:
+      tags: [Reports & Audit]
+      summary: Export filtered summary reports (CSV or PDF)
+      parameters:
+        - in: query
+          name: format
+          schema:
+            type: string
+            enum: [csv, pdf]
+            default: csv
+      responses:
+        '200':
+          description: Report file stream
+
+  /api/v1/audit-logs:
+    get:
+      tags: [Reports & Audit]
+      summary: Query immutable audit logs (Registrar / Admin read-only)
+      responses:
+        '200':
+          description: Paginated audit log entries
