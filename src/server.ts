@@ -1,6 +1,8 @@
 import { app } from './app.js';
 import { prisma } from './config/db.js';
 import { env } from './config/env.js';
+import { portalBrowserPool } from './integrations/portalVerification/browserPool.js';
+import { cleanupExpiredPendingStudents } from './jobs/cleanupPendingStudents.service.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 const port = env.PORT;
@@ -9,11 +11,27 @@ const server = app.listen(port, () => {
   console.info(`SCEMS API listening on http://localhost:${port} (${env.NODE_ENV})`);
 });
 
+// Periodically remove pending student accounts that passed their 72h verification deadline.
+const cleanupIntervalMs = env.CLEANUP_INTERVAL_MINUTES * 60 * 1000;
+const cleanupTimer = setInterval(() => {
+  void cleanupExpiredPendingStudents()
+    .then((result) => {
+      if (result.purgedCount > 0) {
+        console.info(`Purged ${result.purgedCount} expired pending student account(s).`);
+      }
+    })
+    .catch((err: unknown) => {
+      console.error('Scheduled pending student cleanup failed:', err);
+    });
+}, cleanupIntervalMs);
+cleanupTimer.unref();
+
 let isShuttingDown = false;
 
 function shutdown(signal: string, exitCode = 0): void {
   if (isShuttingDown) return;
   isShuttingDown = true;
+  clearInterval(cleanupTimer);
 
   console.info(`Received ${signal}. Starting graceful shutdown...`);
 
@@ -31,14 +49,13 @@ function shutdown(signal: string, exitCode = 0): void {
       process.exit(1);
     }
 
-    void prisma
-      .$disconnect()
+    void Promise.allSettled([portalBrowserPool.close(), prisma.$disconnect()])
       .then(() => {
-        console.info('HTTP server and database connection closed cleanly.');
+        console.info('HTTP server, browser pool, and database connection closed cleanly.');
         process.exit(exitCode);
       })
-      .catch((dbErr: unknown) => {
-        console.error('Error while disconnecting Prisma:', dbErr);
+      .catch((err: unknown) => {
+        console.error('Error during shutdown cleanup:', err);
         process.exit(1);
       });
   });
