@@ -25,7 +25,8 @@ export function requireRole(...allowedRoles: Role[]): RequestHandler {
 }
 
 /**
- * Enforces that an authenticated student has completed 1-to-1 Student ID verification (BR-11).
+ * Enforces that an authenticated student has passed ASTU portal verification
+ * and holds a 1-to-1 linked Student record (BR-11).
  */
 export const requireVerifiedStudent: RequestHandler = (req, _res, next) => {
   if (!req.user) {
@@ -38,12 +39,60 @@ export const requireVerifiedStudent: RequestHandler = (req, _res, next) => {
     return;
   }
 
-  if (!req.user.linkedStudentId) {
+  if (
+    req.user.verificationStatus !== 'VERIFIED' &&
+    req.user.verificationDeadlineAt &&
+    req.user.verificationDeadlineAt <= new Date()
+  ) {
+    next(
+      new AppError(
+        403,
+        'VERIFICATION_EXPIRED',
+        'Your 72-hour verification window has expired. Please register again.',
+      ),
+    );
+    return;
+  }
+
+  if (req.user.verificationStatus === 'VERIFYING') {
+    next(
+      new AppError(
+        403,
+        'VERIFICATION_IN_PROGRESS',
+        'Your student identity verification is currently in progress. Please check back shortly.',
+      ),
+    );
+    return;
+  }
+
+  if (req.user.verificationStatus === 'FAILED') {
+    next(
+      new AppError(
+        403,
+        'VERIFICATION_FAILED',
+        'Your last identity verification attempt failed. Please retry with corrected details.',
+      ),
+    );
+    return;
+  }
+
+  if (req.user.verificationStatus === 'EXPIRED') {
+    next(
+      new AppError(
+        403,
+        'VERIFICATION_EXPIRED',
+        'Your 72-hour verification window has expired. Please register again.',
+      ),
+    );
+    return;
+  }
+
+  if (req.user.verificationStatus !== 'VERIFIED' || !req.user.linkedStudentId) {
     next(
       new AppError(
         403,
         'IDENTITY_NOT_LINKED',
-        'Please verify and link your Student ID before accessing clearance features',
+        'Please verify your official campus name and Student ID before accessing clearance features',
       ),
     );
     return;
