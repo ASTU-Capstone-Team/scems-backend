@@ -309,6 +309,8 @@ async function seedStaffUsers(unitMap: Map<string, string>) {
         role: u.role,
         serviceUnitId: u.serviceUnitId,
         isActive: true,
+        verificationStatus: 'VERIFIED',
+        verifiedAt: new Date(),
       })),
       skipDuplicates: true,
     });
@@ -325,7 +327,13 @@ async function seedStaffUsers(unitMap: Map<string, string>) {
     ) {
       await prisma.user.update({
         where: { id: existing.id },
-        data: { role: def.role, serviceUnitId: def.serviceUnitId, isActive: true },
+        data: {
+          role: def.role,
+          serviceUnitId: def.serviceUnitId,
+          isActive: true,
+          verificationStatus: 'VERIFIED',
+          verificationDeadlineAt: null,
+        },
       });
     }
   }
@@ -376,6 +384,7 @@ async function seedSampleStudents(schoolMap: Map<string, string>, deptMap: Map<s
         hasJoinedDepartment: true,
         isDormResident: true,
         academicStatus: AcademicStatus.GRADUATING,
+        verificationSource: 'SEED',
         importedAt: now,
       },
       {
@@ -388,6 +397,7 @@ async function seedSampleStudents(schoolMap: Map<string, string>, deptMap: Map<s
         hasJoinedDepartment: true,
         isDormResident: false,
         academicStatus: AcademicStatus.ACTIVE,
+        verificationSource: 'SEED',
         importedAt: now,
       },
       {
@@ -400,6 +410,7 @@ async function seedSampleStudents(schoolMap: Map<string, string>, deptMap: Map<s
         hasJoinedDepartment: false,
         isDormResident: true,
         academicStatus: AcademicStatus.ACTIVE,
+        verificationSource: 'SEED',
         importedAt: now,
       },
       {
@@ -412,6 +423,7 @@ async function seedSampleStudents(schoolMap: Map<string, string>, deptMap: Map<s
         hasJoinedDepartment: true,
         isDormResident: false,
         academicStatus: AcademicStatus.ACTIVE,
+        verificationSource: 'SEED',
         importedAt: now,
       },
       {
@@ -424,6 +436,7 @@ async function seedSampleStudents(schoolMap: Map<string, string>, deptMap: Map<s
         hasJoinedDepartment: true,
         isDormResident: true,
         academicStatus: AcademicStatus.GRADUATING,
+        verificationSource: 'SEED',
         importedAt: now,
       },
       {
@@ -436,6 +449,7 @@ async function seedSampleStudents(schoolMap: Map<string, string>, deptMap: Map<s
         hasJoinedDepartment: true,
         isDormResident: true,
         academicStatus: AcademicStatus.DISMISSED,
+        verificationSource: 'SEED',
         importedAt: now,
       },
     ],
