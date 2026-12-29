@@ -125,10 +125,21 @@ paths:
     get:
       tags: [Health]
       security: []
-      summary: Service health check
+      summary: Service liveness check
       responses:
         '200':
-          description: API is running
+          description: API process is running
+
+  /ready:
+    get:
+      tags: [Health]
+      security: []
+      summary: Service readiness check (verifies PostgreSQL connectivity)
+      responses:
+        '200':
+          description: API and database are ready
+        '503':
+          description: Database is unavailable
 
   /api/v1:
     get:

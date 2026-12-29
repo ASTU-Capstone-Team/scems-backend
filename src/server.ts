@@ -2,13 +2,38 @@ import { app } from './app.js';
 import { prisma } from './config/db.js';
 import { env } from './config/env.js';
 import { portalBrowserPool } from './integrations/portalVerification/browserPool.js';
+import { recoverStuckVerificationAttempts } from './integrations/portalVerification/verificationQueue.service.js';
 import { cleanupExpiredPendingStudents } from './jobs/cleanupPendingStudents.service.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 const port = env.PORT;
 
+if (env.isProduction) {
+  if (!env.SMTP_HOST) {
+    console.warn(
+      'Warning: SMTP_HOST is not configured. Password reset and invitation emails are queued in the DB outbox only.',
+    );
+  }
+  if (env.ENABLE_API_DOCS) {
+    console.warn('Warning: Interactive API docs are enabled in production.');
+  }
+}
+
 const server = app.listen(port, () => {
   console.info(`SCEMS API listening on http://localhost:${port} (${env.NODE_ENV})`);
+
+  // Recover any verification jobs interrupted by a previous restart or deploy.
+  void recoverStuckVerificationAttempts()
+    .then(({ resetCount, queuedCount }) => {
+      if (resetCount > 0 || queuedCount > 0) {
+        console.info(
+          `Verification queue recovery: reset ${resetCount} stale job(s), ${queuedCount} queued.`,
+        );
+      }
+    })
+    .catch((err: unknown) => {
+      console.error('Verification queue startup recovery failed:', err);
+    });
 });
 
 // Periodically remove pending student accounts that passed their 72h verification deadline.

@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import { prisma } from '../../config/db.js';
+import { DEFAULT_TX_OPTIONS, prisma } from '../../config/db.js';
 import { enqueueNotification } from '../notifications/outbox.service.js';
 import { recordAudit } from '../../modules/audit/audit.service.js';
 import { isPrismaUniqueError } from '../../utils/prismaErrors.js';
@@ -18,9 +18,38 @@ import type {
 const CIRCUIT_BREAKER_THRESHOLD = 5;
 const CIRCUIT_BREAKER_COOLDOWN_MS = 5 * 60 * 1000;
 const MAX_TRANSIENT_RETRIES = 1;
-// Remote Neon PostgreSQL latency can make 6+ sequential queries inside one
-// interactive transaction exceed Prisma's 5,000 ms default timeout (P2028).
-const VERIFICATION_TX_OPTIONS = { maxWait: 10_000, timeout: 30_000 };
+const STALE_ATTEMPT_TIMEOUT_MS = 5 * 60 * 1000;
+const VERIFICATION_TX_OPTIONS = { ...DEFAULT_TX_OPTIONS, timeout: 30_000 };
+
+/**
+ * Recovers verification jobs left IN_PROGRESS after a crash/redeploy and wakes the worker
+ * if any QUEUED attempts are waiting.
+ */
+export async function recoverStuckVerificationAttempts(
+  now: Date = new Date(),
+): Promise<{ resetCount: number; queuedCount: number }> {
+  const staleBefore = new Date(now.getTime() - STALE_ATTEMPT_TIMEOUT_MS);
+  const reset = await prisma.studentVerificationAttempt.updateMany({
+    where: {
+      status: 'IN_PROGRESS',
+      OR: [{ startedAt: { lt: staleBefore } }, { startedAt: null }],
+    },
+    data: {
+      status: 'QUEUED',
+      startedAt: null,
+    },
+  });
+
+  const queuedCount = await prisma.studentVerificationAttempt.count({
+    where: { status: 'QUEUED' },
+  });
+
+  if (queuedCount > 0) {
+    kickVerificationQueueWorker();
+  }
+
+  return { resetCount: reset.count, queuedCount };
+}
 
 export class PortalCircuitBreaker {
   private consecutiveFailures = 0;

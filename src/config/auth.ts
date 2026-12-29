@@ -55,6 +55,25 @@ export const auth = betterAuth({
       }
     : {}),
 
+  // Link trusted Google logins to existing accounts with the same email (preventing duplicate
+  // users), including MVP email/password student accounts where email verification is disabled.
+  // NOTE (Security & Upgrade): `requireLocalEmailVerified: false` is required here while email
+  // verification is skipped in MVP, and is deprecated in Better Auth 1.7.x (planned unconditional
+  // gate in a future minor). Enable email verification before production to eliminate
+  // pre-account takeover risk.
+  account: {
+    accountLinking: {
+      enabled: true,
+      trustedProviders: ['google'],
+      requireLocalEmailVerified: false,
+    },
+  },
+
+  // Redirect OAuth errors back to the frontend login page instead of raw backend error pages.
+  onAPIError: {
+    errorURL: `${env.FRONTEND_URL.replace(/\/$/, '')}/login`,
+  },
+
   // Database-backed sessions in HttpOnly cookies
   session: {
     expiresIn: 60 * 60 * 24 * 7, // 7 days
@@ -211,7 +230,7 @@ export const auth = betterAuth({
     useSecureCookies: env.isProduction,
     defaultCookieAttributes: {
       httpOnly: true,
-      sameSite: 'lax',
+      sameSite: env.COOKIE_SAME_SITE,
       secure: env.isProduction,
     },
   },

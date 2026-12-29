@@ -2,7 +2,7 @@ import type { Request } from 'express';
 import { APIError } from 'better-auth/api';
 import { fromNodeHeaders } from 'better-auth/node';
 import { auth } from '../../config/auth.js';
-import { prisma } from '../../config/db.js';
+import { DEFAULT_TX_OPTIONS, prisma } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import { recordAudit } from '../audit/audit.service.js';
@@ -140,7 +140,7 @@ export async function registerStudentAccount(input: RegisterStudentInput, req: R
       },
       req,
     });
-  });
+  }, DEFAULT_TX_OPTIONS);
 
   const profile = await getCurrentUserProfile(createdUserId);
   return { profile, headers: signUpResult.headers };
