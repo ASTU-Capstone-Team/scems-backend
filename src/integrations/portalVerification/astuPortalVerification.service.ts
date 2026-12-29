@@ -357,15 +357,29 @@ export class AstuPortalVerificationService implements StudentPortalVerificationS
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown Puppeteer error';
+      const isBrowserLaunchError =
+        /could not find chrome|failed to launch|enoent|executablepath|browser process/i.test(
+          message,
+        );
+
+      console.error('[portal-verification] Attempt failed:', {
+        step1Url,
+        step2Url,
+        isBrowserLaunchError,
+        reason: message,
+      });
+
       return {
         ok: false,
         step1Matched: false,
         step2Matched: false,
         errorCode: 'PORTAL_UNAVAILABLE',
-        errorMessage: 'Unable to reach the ASTU portal right now. Please try again later.',
-        retryable: true,
+        errorMessage: isBrowserLaunchError
+          ? 'The verification browser is not available on this server. Please contact the administrator.'
+          : 'Unable to reach the ASTU portal right now. Please try again later.',
+        retryable: !isBrowserLaunchError,
         tripCircuitBreaker: true,
-        rawDebug: { reason: message.slice(0, 300) },
+        rawDebug: { reason: message.slice(0, 300), isBrowserLaunchError },
       };
     }
   }

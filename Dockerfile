@@ -18,7 +18,9 @@ RUN npm run build && npm prune --omit=dev
 
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
-ARG INSTALL_CHROMIUM=false
+# Install system Chromium by default so live ASTU portal verification works out of the box
+# on container hosts (e.g. Render). Pass --build-arg INSTALL_CHROMIUM=false for a smaller image.
+ARG INSTALL_CHROMIUM=true
 ENV NODE_ENV=production
 ENV PORT=5000
 ENV PUPPETEER_SKIP_DOWNLOAD=true
