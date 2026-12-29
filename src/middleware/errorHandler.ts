@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
+import { env } from '../config/env.js';
 
 export class AppError extends Error {
   public readonly statusCode: number;
@@ -67,9 +68,8 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, _req, res, next)
 
   console.error('Unhandled error:', err);
 
-  const isProduction = process.env.NODE_ENV === 'production';
   const message =
-    !isProduction && err instanceof Error ? err.message : 'An unexpected error occurred';
+    !env.isProduction && err instanceof Error ? err.message : 'An unexpected error occurred';
 
   res.status(500).json({
     success: false,
