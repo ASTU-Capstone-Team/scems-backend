@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { hashPassword } from 'better-auth/crypto';
 import type { Request } from 'express';
-import { prisma } from '../../config/db.js';
+import { DEFAULT_TX_OPTIONS, prisma } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { enqueueNotification } from '../../integrations/notifications/outbox.service.js';
 import { AppError } from '../../middleware/errorHandler.js';
@@ -238,7 +238,7 @@ export async function createInvitation(
       });
 
       return invitation;
-    });
+    }, DEFAULT_TX_OPTIONS);
   } catch (err) {
     if (isPrismaUniqueError(err)) {
       throw new AppError(
@@ -387,7 +387,7 @@ export async function acceptInvitation(input: AcceptInvitationInput, req: Reques
       });
 
       return user;
-    });
+    }, DEFAULT_TX_OPTIONS);
   } catch (err) {
     if (isPrismaUniqueError(err)) {
       throw new AppError(
@@ -461,7 +461,7 @@ export async function resendInvitation(actor: AuthenticatedUser, id: string, req
     });
 
     return updated;
-  });
+  }, DEFAULT_TX_OPTIONS);
 }
 
 export async function revokeInvitation(actor: AuthenticatedUser, id: string, req: Request) {
@@ -487,7 +487,7 @@ export async function revokeInvitation(actor: AuthenticatedUser, id: string, req
     });
 
     return updated;
-  });
+  }, DEFAULT_TX_OPTIONS);
 }
 
 export async function replaceInvitationEmail(
@@ -547,7 +547,7 @@ export async function replaceInvitationEmail(
       });
 
       return updated;
-    });
+    }, DEFAULT_TX_OPTIONS);
   } catch (err) {
     if (isPrismaUniqueError(err)) {
       throw new AppError(

@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import { prisma } from '../../config/db.js';
+import { DEFAULT_TX_OPTIONS, prisma } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { normalizeStudentId } from '../../integrations/portalVerification/portalMapper.js';
 import {
@@ -86,54 +86,51 @@ export async function submitStudentVerification(
     );
   }
 
-  const attempt = await prisma.$transaction(
-    async (tx) => {
-      const created = await tx.studentVerificationAttempt.create({
-        data: {
-          userId: user.id,
-          submittedFullName: cleanedName,
-          submittedStudentId: normalizedId,
-          status: 'QUEUED',
-        },
-        select: {
-          id: true,
-          submittedFullName: true,
-          submittedStudentId: true,
-          status: true,
-          step1Matched: true,
-          step2Matched: true,
-          createdAt: true,
-        },
-      });
+  const attempt = await prisma.$transaction(async (tx) => {
+    const created = await tx.studentVerificationAttempt.create({
+      data: {
+        userId: user.id,
+        submittedFullName: cleanedName,
+        submittedStudentId: normalizedId,
+        status: 'QUEUED',
+      },
+      select: {
+        id: true,
+        submittedFullName: true,
+        submittedStudentId: true,
+        status: true,
+        step1Matched: true,
+        step2Matched: true,
+        createdAt: true,
+      },
+    });
 
-      await tx.user.update({
-        where: { id: user.id },
-        data: {
-          verificationStatus: 'VERIFYING',
-          verificationAttempts: { increment: 1 },
-          lastVerificationAttemptAt: now,
-          lastVerificationErrorCode: null,
-          lastVerificationError: null,
-        },
-      });
+    await tx.user.update({
+      where: { id: user.id },
+      data: {
+        verificationStatus: 'VERIFYING',
+        verificationAttempts: { increment: 1 },
+        lastVerificationAttemptAt: now,
+        lastVerificationErrorCode: null,
+        lastVerificationError: null,
+      },
+    });
 
-      await recordAudit(tx, {
-        actorId: user.id,
-        actorRole: 'STUDENT',
-        action: 'STUDENT_VERIFICATION_SUBMITTED',
-        entityType: 'USER',
-        entityId: user.id,
-        newValue: {
-          attemptId: created.id,
-          submittedStudentId: normalizedId,
-        },
-        req,
-      });
+    await recordAudit(tx, {
+      actorId: user.id,
+      actorRole: 'STUDENT',
+      action: 'STUDENT_VERIFICATION_SUBMITTED',
+      entityType: 'USER',
+      entityId: user.id,
+      newValue: {
+        attemptId: created.id,
+        submittedStudentId: normalizedId,
+      },
+      req,
+    });
 
-      return created;
-    },
-    { maxWait: 10_000, timeout: 20_000 },
-  );
+    return created;
+  }, DEFAULT_TX_OPTIONS);
 
   // Process asynchronously so HTTP returns quickly (202 Accepted)
   kickVerificationQueueWorker();
