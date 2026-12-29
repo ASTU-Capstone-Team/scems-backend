@@ -1,4 +1,4 @@
-import { prisma } from '../../config/db.js';
+import { DEFAULT_TX_OPTIONS, prisma } from '../../config/db.js';
 import { recordAudit } from '../audit/audit.service.js';
 
 export const MAX_FAILED_LOGIN_ATTEMPTS = 5;
@@ -95,7 +95,7 @@ export async function recordFailedLoginAttempt(
         ipAddress: ipAddress ?? null,
       });
     }
-  });
+  }, DEFAULT_TX_OPTIONS);
 }
 
 export async function resetFailedLoginAttempts(userId: string): Promise<void> {
