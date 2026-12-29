@@ -1,0 +1,15 @@
+node_modules
+dist
+storage
+uploads
+tmp
+logs
+.git
+.github
+.env
+.env.*
+!.env.example
+tests
+coverage
+*.log
+*.md
