@@ -1,7 +1,21 @@
+import { existsSync } from 'node:fs';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import { env } from '../../config/env.js';
 
 const IDLE_CLOSE_MS = 5 * 60 * 1000; // Close idle Chromium after 5 minutes to conserve RAM
+const SYSTEM_CHROME_CANDIDATES = [
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+];
+
+function resolveChromeExecutablePath(): string | undefined {
+  if (env.CHROME_EXECUTABLE_PATH) {
+    return env.CHROME_EXECUTABLE_PATH;
+  }
+  return SYSTEM_CHROME_CANDIDATES.find((candidate) => existsSync(candidate));
+}
 
 /**
  * Manages a single lazy headless Chromium instance with bounded page concurrency.
@@ -44,15 +58,17 @@ export class PuppeteerBrowserPool {
       return this.launching;
     }
 
+    const executablePath = resolveChromeExecutablePath();
     this.launching = puppeteer
       .launch({
         headless: true,
-        ...(env.CHROME_EXECUTABLE_PATH ? { executablePath: env.CHROME_EXECUTABLE_PATH } : {}),
+        ...(executablePath ? { executablePath } : {}),
         args: [
           '--no-sandbox',
           '--disable-setuid-sandbox',
           '--disable-dev-shm-usage',
           '--disable-gpu',
+          '--disable-software-rasterizer',
         ],
       })
       .then((instance) => {

@@ -10,6 +10,8 @@ RUN npm ci
 
 FROM deps AS build
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
 COPY prisma ./prisma
 RUN npx prisma generate
 COPY tsconfig.json tsconfig.build.json ./
@@ -18,7 +20,9 @@ RUN npm run build && npm prune --omit=dev
 
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
-ARG INSTALL_CHROMIUM=false
+# Install system Chromium by default so live ASTU portal verification works out of the box
+# on container hosts (e.g. Render). Pass --build-arg INSTALL_CHROMIUM=false for a smaller image.
+ARG INSTALL_CHROMIUM=true
 ENV NODE_ENV=production
 ENV PORT=5000
 ENV PUPPETEER_SKIP_DOWNLOAD=true
