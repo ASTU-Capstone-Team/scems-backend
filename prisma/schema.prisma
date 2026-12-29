@@ -199,7 +199,6 @@ model User {
   prerequisiteSubmissions PrerequisiteSubmission[]     @relation("PrereqSubmitter")
   issuedCertificates      Certificate[]                @relation("CertificateIssuer")
   notifications           Notification[]
-  auditLogs               AuditLog[]
   verificationAttemptsLog StudentVerificationAttempt[]
 
   @@index([role])
@@ -789,7 +788,9 @@ model Notification {
   @@map("notifications")
 }
 
-// Append-only audit trail (SQL trigger blocks UPDATE/DELETE per DR-03 / FR-SYS-02)
+// Append-only audit trail (SQL trigger blocks UPDATE/DELETE per DR-03 / FR-SYS-02).
+// actorId intentionally has no foreign key so deleting expired pending users never triggers
+// ON DELETE SET NULL against the immutable audit_logs table, preserving the original actorId snapshot.
 model AuditLog {
   id           String   @id @default(cuid())
   actorId      String?  @map("actor_id")
@@ -802,8 +803,6 @@ model AuditLog {
   ipAddress    String?  @map("ip_address")
   userAgent    String?  @map("user_agent")
   createdAt    DateTime @default(now()) @map("created_at")
-
-  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([entityType, entityId])
   @@index([actorId, createdAt])
