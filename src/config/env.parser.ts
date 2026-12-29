@@ -26,7 +26,7 @@ const postgresUrlSchema = z
 
 const originsSchema = z
   .string()
-  .default('http://localhost:5173')
+  .default('http://localhost:3000')
   .transform((value) =>
     value
       .split(',')
@@ -67,6 +67,9 @@ const envSchema = z.object({
 
   // API docs toggle (defaults to true outside production, false in production)
   ENABLE_API_DOCS: optionalBoolean,
+
+  // Session cookie SameSite policy ('lax' for same root domain; 'none' for cross-domain SPA + API)
+  COOKIE_SAME_SITE: z.enum(['lax', 'none', 'strict']).default('lax'),
 
   // Private file storage (local disk MVP; swappable via StorageAdapter)
   STORAGE_DIR: z.string().min(1).default('./storage'),
@@ -120,6 +123,7 @@ export interface AppEnv {
   CORS_ORIGINS: string[];
   FRONTEND_URL: string;
   ENABLE_API_DOCS: boolean;
+  COOKIE_SAME_SITE: 'lax' | 'none' | 'strict';
   STORAGE_DIR: string;
   MAX_UPLOAD_BYTES: number;
   GOOGLE_CLIENT_ID?: string;
@@ -188,6 +192,12 @@ export function parseEnv(rawEnv: NodeJS.ProcessEnv): AppEnv {
         'Invalid environment configuration:\n  - DIRECT_URL: sslmode=require is required in production',
       );
     }
+    if (data.FRONTEND_URL && data.FRONTEND_URL.includes('localhost')) {
+      console.warn('Warning: FRONTEND_URL points to localhost in production.');
+    }
+    if (data.CORS_ORIGINS.some((origin) => origin.includes('localhost'))) {
+      console.warn('Warning: CORS_ORIGINS contains localhost in production.');
+    }
   } else if (data.NODE_ENV === 'development') {
     if (
       (isNeonHost(data.DATABASE_URL) && !hasSslMode(data.DATABASE_URL)) ||
@@ -207,7 +217,7 @@ export function parseEnv(rawEnv: NodeJS.ProcessEnv): AppEnv {
     );
   }
 
-  const primaryOrigin = data.CORS_ORIGINS[0] ?? 'http://localhost:5173';
+  const primaryOrigin = data.CORS_ORIGINS[0] ?? 'http://localhost:3000';
   const isProduction = data.NODE_ENV === 'production';
 
   return {
