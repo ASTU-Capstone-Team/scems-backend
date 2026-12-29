@@ -9,7 +9,7 @@ const baseEnv: NodeJS.ProcessEnv = {
   DIRECT_URL: 'postgresql://user:pass@localhost:5432/scems_test',
   BETTER_AUTH_SECRET: 'a-very-long-test-secret-with-at-least-32-characters',
   BETTER_AUTH_URL: 'http://localhost:5000',
-  CORS_ORIGINS: 'http://localhost:5173, https://app.example.edu',
+  CORS_ORIGINS: 'http://localhost:3000, https://app.example.edu',
 };
 
 describe('parseEnv', () => {
@@ -19,9 +19,10 @@ describe('parseEnv', () => {
     assert.equal(parsed.PORT, 5000);
     assert.equal(parsed.isTest, true);
     assert.equal(parsed.isProduction, false);
-    assert.deepEqual(parsed.CORS_ORIGINS, ['http://localhost:5173', 'https://app.example.edu']);
-    assert.equal(parsed.FRONTEND_URL, 'http://localhost:5173');
+    assert.deepEqual(parsed.CORS_ORIGINS, ['http://localhost:3000', 'https://app.example.edu']);
+    assert.equal(parsed.FRONTEND_URL, 'http://localhost:3000');
     assert.equal(parsed.ENABLE_API_DOCS, true);
+    assert.equal(parsed.COOKIE_SAME_SITE, 'lax');
     assert.equal(parsed.STORAGE_DIR, './storage');
     assert.equal(parsed.MAX_UPLOAD_BYTES, 10 * 1024 * 1024);
   });
