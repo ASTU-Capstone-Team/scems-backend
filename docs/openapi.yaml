@@ -46,7 +46,7 @@ components:
         - DORMITORY_OFFICER
         - ENTITY_VALIDATOR
         - DEPT_HEAD
-        - SCHOOL_DEAN
+        - COLLEGE_DEAN
         - REGISTRAR
         - ADMIN
 
@@ -68,8 +68,8 @@ components:
         - IN_SERVICE_CLEARANCE
         - IN_DEPT_ENTITY_CLEARANCE
         - PENDING_DEPT_HEAD
-        - IN_SCHOOL_ENTITY_CLEARANCE
-        - PENDING_SCHOOL_DEAN
+        - IN_COLLEGE_ENTITY_CLEARANCE
+        - PENDING_COLLEGE_DEAN
         - PENDING_REGISTRAR
         - FINALIZED
         - CANCELLED
@@ -234,10 +234,54 @@ paths:
         '200':
           description: Current verification status and latest attempt result
 
+  /api/v1/students/academic-units:
+    get:
+      tags: [Auth & Identity]
+      summary: List active colleges/divisions and departments for student profile confirmation
+      responses:
+        '200':
+          description: Active colleges and departments
+
+  /api/v1/students/confirm-profile:
+    post:
+      tags: [Auth & Identity]
+      summary: Confirm verified student's academic profile (College, Department, Year Level, Category)
+      description: |
+        Dormitory residency and REGULAR/POSTGRADUATE categories are enforced from Student ID prefix
+        (`UGR*` -> REGULAR + dorm true, `PGR*` -> POSTGRADUATE + dorm true, other -> dorm false).
+        Overrides against auto-detected College, Department, or Year Level set `profileOverrideFlag`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [collegeId, yearLevel]
+              properties:
+                collegeId:
+                  type: string
+                deptId:
+                  type: string
+                  nullable: true
+                yearLevel:
+                  type: integer
+                  minimum: 1
+                  maximum: 10
+                category:
+                  type: string
+                  enum: [REGULAR, EXTENSION, POSTGRADUATE, PHD]
+      responses:
+        '200':
+          description: Academic profile confirmed
+        '400':
+          description: Validation error or department/college mismatch
+        '404':
+          description: Active college or department not found
+
   /api/v1/invitations:
     get:
       tags: [Invitations]
-      summary: List invitations scoped to caller (Admin all; Dept Head dept; School Dean school)
+      summary: List invitations scoped to caller (Admin all; Dept Head dept; College Dean college)
       parameters:
         - in: query
           name: status
@@ -263,7 +307,7 @@ paths:
           description: Paginated invitations list
     post:
       tags: [Invitations]
-      summary: Create a 72-hour single-use staff invitation (Admin / Dept Head / School Dean)
+      summary: Create a 72-hour single-use staff invitation (Admin / Dept Head / College Dean)
       requestBody:
         required: true
         content:
@@ -283,7 +327,7 @@ paths:
                 deptId:
                   type: string
                   nullable: true
-                schoolId:
+                collegeId:
                   type: string
                   nullable: true
                 entityId:
@@ -465,7 +509,7 @@ paths:
   /api/v1/officer/queue:
     get:
       tags: [Officer Queues]
-      summary: Scoped queue for Service Officer, Dorm Officer, Validator, Dept Head, or School Dean
+      summary: Scoped queue for Service Officer, Dorm Officer, Validator, Dept Head, or College Dean
       parameters:
         - in: query
           name: status
@@ -582,7 +626,7 @@ paths:
   /api/v1/clearance/steps/{stepId}/waive:
     post:
       tags: [Dynamic Entities]
-      summary: Waive a deactivated entity step with mandatory reason (Dept Head / School Dean)
+      summary: Waive a deactivated entity step with mandatory reason (Dept Head / College Dean)
       parameters:
         - in: path
           name: stepId
@@ -648,13 +692,13 @@ paths:
   /api/v1/entities:
     get:
       tags: [Dynamic Entities]
-      summary: List dynamic entities scoped to Dept Head or School Dean
+      summary: List dynamic entities scoped to Dept Head or College Dean
       responses:
         '200':
           description: Dynamic entities
     post:
       tags: [Dynamic Entities]
-      summary: Create a dynamic entity (Dept Head / School Dean); validator defines items later
+      summary: Create a dynamic entity (Dept Head / College Dean); validator defines items later
       responses:
         '201':
           description: Entity created
@@ -888,19 +932,19 @@ paths:
         '404':
           description: Invalid certificate code
 
-  /api/v1/admin/schools:
+  /api/v1/admin/colleges:
     get:
       tags: [Admin & Org]
-      summary: List schools
+      summary: List colleges and divisions
       responses:
         '200':
-          description: Schools list
+          description: Colleges list
     post:
       tags: [Admin & Org]
-      summary: Create school (Admin)
+      summary: Create college or division (Admin)
       responses:
         '201':
-          description: School created
+          description: College created
 
   /api/v1/admin/departments:
     get:
