@@ -23,7 +23,7 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
       linkedStudentId?: string | null;
       serviceUnitId?: string | null;
       deptId?: string | null;
-      schoolId?: string | null;
+      collegeId?: string | null;
       entityId?: string | null;
     };
 
@@ -50,7 +50,7 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
       linkedStudentId: user.linkedStudentId ?? null,
       serviceUnitId: user.serviceUnitId ?? null,
       deptId: user.deptId ?? null,
-      schoolId: user.schoolId ?? null,
+      collegeId: user.collegeId ?? null,
       entityId: user.entityId ?? null,
     };
 

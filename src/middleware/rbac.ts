@@ -101,7 +101,7 @@ export const requireVerifiedStudent: RequestHandler = (req, _res, next) => {
   next();
 };
 
-export type UserScopeField = 'serviceUnitId' | 'deptId' | 'schoolId' | 'entityId';
+export type UserScopeField = 'serviceUnitId' | 'deptId' | 'collegeId' | 'entityId';
 
 /**
  * Guarantees the authenticated staff member has the expected scope assignment
