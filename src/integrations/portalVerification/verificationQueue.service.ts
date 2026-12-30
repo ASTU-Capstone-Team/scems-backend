@@ -1,13 +1,18 @@
 import type { Prisma } from '@prisma/client';
 import { DEFAULT_TX_OPTIONS, prisma } from '../../config/db.js';
+import { env } from '../../config/env.js';
 import { enqueueNotification } from '../notifications/outbox.service.js';
 import { recordAudit } from '../../modules/audit/audit.service.js';
 import { isPrismaUniqueError } from '../../utils/prismaErrors.js';
 import { portalVerificationService } from './index.js';
 import {
+  computeYearLevel,
+  inferEnrollmentFromStudentId,
   mapPortalStatusToAcademicStatus,
-  matchDepartmentFromPortal,
+  matchAcademicUnitFromPortal,
   normalizeStudentId,
+  parseAdmissionYearStart,
+  parsePortalRegistrationStatus,
   parseYearLevelFromBatch,
 } from './portalMapper.js';
 import type {
@@ -253,17 +258,51 @@ export async function processSingleVerificationAttempt(
   breaker.recordSuccess();
   const portalStudent = result.student;
   const normalizedOfficialId = normalizeStudentId(portalStudent.officialStudentId);
-  const departments = await prisma.department.findMany({
-    where: { isActive: true },
-    select: { id: true, code: true, name: true, schoolId: true },
-  });
-  const mappedDept = matchDepartmentFromPortal(portalStudent.departmentRaw, departments);
+  const [colleges, departments] = await Promise.all([
+    prisma.college.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        aliases: true,
+        programDurationYears: true,
+        isDivision: true,
+      },
+    }),
+    prisma.department.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        aliases: true,
+        collegeId: true,
+        programDurationYears: true,
+      },
+    }),
+  ]);
+  const mappedUnit = matchAcademicUnitFromPortal(
+    portalStudent.departmentRaw,
+    colleges,
+    departments,
+  );
+  const mappedRegistrationStatus = parsePortalRegistrationStatus(portalStudent.statusRaw);
   const mappedAcademicStatus = mapPortalStatusToAcademicStatus(portalStudent.statusRaw);
-  const mappedYearLevel = parseYearLevelFromBatch(portalStudent.batchRaw);
+  const mappedAdmissionYearStart = parseAdmissionYearStart(portalStudent.batchRaw);
+  const enrollmentFromId = inferEnrollmentFromStudentId(normalizedOfficialId);
+  const computedYear = computeYearLevel({
+    admissionYearStart: mappedAdmissionYearStart,
+    programDurationYears: mappedUnit.programDurationYears,
+    registrationStatus: mappedRegistrationStatus,
+    now,
+    advanceMonth: env.ACADEMIC_YEAR_ADVANCE_MONTH,
+  });
+  const mappedYearLevel = computedYear.yearLevel ?? parseYearLevelFromBatch(portalStudent.batchRaw);
 
   try {
     await prisma.$transaction(async (tx) => {
-      // Upsert official campus student record (preserves existing CSV/admin category/residency if already present)
+      // Upsert official campus student record (preserves existing CSV/admin overrides if already present)
       const existingStudent = await tx.student.findFirst({
         where: { studentId: { equals: normalizedOfficialId, mode: 'insensitive' } },
       });
@@ -274,10 +313,17 @@ export async function processSingleVerificationAttempt(
             data: {
               fullName: portalStudent.officialFullName,
               academicStatus: mappedAcademicStatus,
-              deptId: existingStudent.deptId ?? mappedDept.deptId,
-              schoolId: existingStudent.schoolId ?? mappedDept.schoolId,
+              registrationStatus: mappedRegistrationStatus,
+              admissionYearStart: existingStudent.admissionYearStart ?? mappedAdmissionYearStart,
+              deptId: existingStudent.deptId ?? mappedUnit.deptId,
+              collegeId: existingStudent.collegeId ?? mappedUnit.collegeId,
               hasJoinedDepartment:
-                existingStudent.hasJoinedDepartment || mappedDept.hasJoinedDepartment,
+                existingStudent.hasJoinedDepartment || mappedUnit.hasJoinedDepartment,
+              category: existingStudent.category ?? enrollmentFromId.category,
+              isDormResident:
+                existingStudent.verificationSource === 'PORTAL_SCRAPER'
+                  ? enrollmentFromId.isDormResident
+                  : existingStudent.isDormResident,
               yearLevel: existingStudent.yearLevel ?? mappedYearLevel,
               portalFirstName: portalStudent.firstName,
               portalFatherName: portalStudent.fatherName,
@@ -298,9 +344,13 @@ export async function processSingleVerificationAttempt(
               studentId: normalizedOfficialId,
               fullName: portalStudent.officialFullName,
               academicStatus: mappedAcademicStatus,
-              deptId: mappedDept.deptId,
-              schoolId: mappedDept.schoolId,
-              hasJoinedDepartment: mappedDept.hasJoinedDepartment,
+              registrationStatus: mappedRegistrationStatus,
+              admissionYearStart: mappedAdmissionYearStart,
+              deptId: mappedUnit.deptId,
+              collegeId: mappedUnit.collegeId,
+              hasJoinedDepartment: mappedUnit.hasJoinedDepartment,
+              category: enrollmentFromId.category,
+              isDormResident: enrollmentFromId.isDormResident,
               yearLevel: mappedYearLevel,
               portalFirstName: portalStudent.firstName,
               portalFatherName: portalStudent.fatherName,
