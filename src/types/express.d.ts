@@ -11,7 +11,7 @@ export interface AuthenticatedUser {
   linkedStudentId: string | null;
   serviceUnitId: string | null;
   deptId: string | null;
-  schoolId: string | null;
+  collegeId: string | null;
   entityId: string | null;
 }
 

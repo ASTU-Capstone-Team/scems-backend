@@ -1,49 +1,167 @@
 import 'dotenv/config';
-import { AcademicStatus, ClearanceType, PrismaClient, Role, StudentCategory } from '@prisma/client';
+import {
+  AcademicStatus,
+  ClearanceType,
+  PrismaClient,
+  RegistrationStatus,
+  Role,
+  StudentCategory,
+} from '@prisma/client';
 import { hashPassword } from 'better-auth/crypto';
 
 const prisma = new PrismaClient();
 
 const DEFAULT_STAFF_PASSWORD = process.env.SEED_STAFF_PASSWORD ?? 'ChangeMe@ASTU2026!';
 
-const ORG_DATA = [
+interface SeedDepartmentDef {
+  code: string;
+  name: string;
+  programDurationYears?: number;
+  aliases?: readonly string[];
+}
+
+interface SeedCollegeDef {
+  code: string;
+  name: string;
+  programDurationYears: number;
+  isDivision?: boolean;
+  aliases?: readonly string[];
+  departments: readonly SeedDepartmentDef[];
+}
+
+// Official ASTU 5-unit academic hierarchy (Admin-editable in DB after seeding)
+const ORG_DATA: readonly SeedCollegeDef[] = [
   {
-    code: 'SOEEC',
-    name: 'School of Electrical Engineering and Computing',
+    code: 'CoANS',
+    name: 'College of Applied Natural Sciences',
+    programDurationYears: 4,
+    aliases: ['Applied Natural Sciences', 'SoANS', 'Natural Sciences'],
     departments: [
-      { code: 'CSE', name: 'Computer Science and Engineering' },
-      { code: 'SE', name: 'Software Engineering' },
-      { code: 'ECE', name: 'Electronics and Communication Engineering' },
-      { code: 'EPCE', name: 'Electrical Power and Control Engineering' },
+      {
+        code: 'BIO',
+        name: 'Applied Biology',
+        aliases: ['Biology', 'Department of Applied Biology'],
+      },
+      {
+        code: 'CHM',
+        name: 'Applied Chemistry',
+        aliases: [
+          'Chemistry',
+          'Industrial Chemistry',
+          'Department of Applied Chemistry',
+          'Applied and Industrial Chemistry',
+        ],
+      },
+      {
+        code: 'GEO',
+        name: 'Applied Geology',
+        aliases: ['Geology', 'Department of Applied Geology'],
+      },
+      {
+        code: 'MATH',
+        name: 'Applied Mathematics',
+        aliases: ['Mathematics', 'AM', 'Department of Applied Mathematics'],
+      },
+      {
+        code: 'PHY',
+        name: 'Applied Physics',
+        aliases: ['Physics', 'AP', 'Department of Applied Physics'],
+      },
+      {
+        code: 'PHARM',
+        name: 'Pharmacy',
+        programDurationYears: 5,
+        aliases: ['Department of Pharmacy', 'BPharm'],
+      },
     ],
   },
   {
-    code: 'SOMCME',
-    name: 'School of Mechanical, Chemical and Materials Engineering',
+    code: 'CoCEA',
+    name: 'College of Civil Engineering and Architecture',
+    programDurationYears: 5,
+    aliases: ['Civil Engineering and Architecture', 'SoCEA'],
     departments: [
-      { code: 'ME', name: 'Mechanical Engineering' },
-      { code: 'CHE', name: 'Chemical Engineering' },
-      { code: 'MSE', name: 'Materials Science and Engineering' },
+      { code: 'ARCH', name: 'Architecture', aliases: ['Department of Architecture'] },
+      { code: 'CE', name: 'Civil Engineering', aliases: ['Department of Civil Engineering'] },
+      {
+        code: 'WRE',
+        name: 'Water Resources Engineering',
+        aliases: ['Department of Water Resources Engineering', 'Water Resource Engineering'],
+      },
     ],
   },
   {
-    code: 'SOCEA',
-    name: 'School of Civil Engineering and Architecture',
+    code: 'CoEEC',
+    name: 'College of Electrical Engineering and Computing',
+    programDurationYears: 5,
+    aliases: ['Electrical Engineering and Computing', 'SoEEC'],
     departments: [
-      { code: 'CE', name: 'Civil Engineering' },
-      { code: 'ARCH', name: 'Architecture' },
+      {
+        code: 'SE',
+        name: 'Software Engineering',
+        aliases: ['Department of Software Engineering', 'Software Eng'],
+      },
+      {
+        code: 'CSE',
+        name: 'Computer Science and Engineering',
+        aliases: ['Computer Science', 'Department of Computer Science and Engineering'],
+      },
+      {
+        code: 'ECE',
+        name: 'Electronics and Communication Engineering',
+        aliases: [
+          'Electrical and Computer Engineering',
+          'Department of Electronics and Communication Engineering',
+        ],
+      },
+      {
+        code: 'EPCE',
+        name: 'Electrical Power and Control Engineering',
+        aliases: ['Department of Electrical Power and Control Engineering'],
+      },
     ],
   },
   {
-    code: 'SOANS',
-    name: 'School of Applied Natural Sciences',
+    code: 'CoMCME',
+    name: 'College of Mechanical, Chemical and Materials Engineering',
+    programDurationYears: 5,
+    aliases: ['Mechanical Chemical and Materials Engineering', 'SoMCME'],
     departments: [
-      { code: 'AP', name: 'Applied Physics' },
-      { code: 'AC', name: 'Applied Chemistry' },
-      { code: 'AM', name: 'Applied Mathematics' },
+      {
+        code: 'ME',
+        name: 'Mechanical Engineering',
+        aliases: ['Department of Mechanical Engineering'],
+      },
+      {
+        code: 'CHE',
+        name: 'Chemical Engineering',
+        aliases: ['Department of Chemical Engineering'],
+      },
+      {
+        code: 'MSE',
+        name: 'Materials Science and Engineering',
+        aliases: [
+          'Department of Materials Science and Engineering',
+          'Material Science and Engineering',
+        ],
+      },
     ],
   },
-] as const;
+  {
+    code: 'FPD',
+    name: 'Freshman Programs Division',
+    programDurationYears: 1,
+    isDivision: true,
+    aliases: [
+      'Freshman',
+      'Freshman Programs',
+      'Freshman Division',
+      'Pre-Engineering',
+      'Pre Engineering',
+    ],
+    departments: [],
+  },
+];
 
 const SERVICE_UNIT_DATA = [
   {
@@ -104,40 +222,59 @@ async function connectWithRetry(maxAttempts = 3): Promise<void> {
   }
 }
 
-async function seedSchoolsAndDepartments() {
-  await prisma.school.createMany({
-    data: ORG_DATA.map((s) => ({ code: s.code, name: s.name, isActive: true })),
-    skipDuplicates: true,
-  });
+async function seedCollegesAndDepartments() {
+  const collegeMap = new Map<string, string>();
 
-  const schools = await prisma.school.findMany({
-    where: { code: { in: ORG_DATA.map((s) => s.code) } },
-    select: { id: true, code: true },
-  });
-  const schoolMap = new Map(schools.map((s) => [s.code, s.id]));
+  for (const c of ORG_DATA) {
+    const college = await prisma.college.upsert({
+      where: { code: c.code },
+      update: {
+        name: c.name,
+        programDurationYears: c.programDurationYears,
+        isDivision: c.isDivision ?? false,
+        aliases: [...(c.aliases ?? [])],
+        isActive: true,
+      },
+      create: {
+        code: c.code,
+        name: c.name,
+        programDurationYears: c.programDurationYears,
+        isDivision: c.isDivision ?? false,
+        aliases: [...(c.aliases ?? [])],
+        isActive: true,
+      },
+      select: { id: true, code: true },
+    });
+    collegeMap.set(college.code, college.id);
+  }
 
-  const deptRows = ORG_DATA.flatMap((s) => {
-    const schoolId = schoolMap.get(s.code)!;
-    return s.departments.map((d) => ({
-      schoolId,
-      code: d.code,
-      name: d.name,
-      isActive: true,
-    }));
-  });
+  const deptMap = new Map<string, string>();
+  for (const c of ORG_DATA) {
+    const collegeId = collegeMap.get(c.code)!;
+    for (const d of c.departments) {
+      const dept = await prisma.department.upsert({
+        where: { collegeId_code: { collegeId, code: d.code } },
+        update: {
+          name: d.name,
+          programDurationYears: d.programDurationYears ?? null,
+          aliases: [...(d.aliases ?? [])],
+          isActive: true,
+        },
+        create: {
+          collegeId,
+          code: d.code,
+          name: d.name,
+          programDurationYears: d.programDurationYears ?? null,
+          aliases: [...(d.aliases ?? [])],
+          isActive: true,
+        },
+        select: { id: true, code: true },
+      });
+      deptMap.set(dept.code, dept.id);
+    }
+  }
 
-  await prisma.department.createMany({
-    data: deptRows,
-    skipDuplicates: true,
-  });
-
-  const departments = await prisma.department.findMany({
-    where: { schoolId: { in: schools.map((s) => s.id) } },
-    select: { id: true, code: true },
-  });
-  const deptMap = new Map(departments.map((d) => [d.code, d.id]));
-
-  return { schoolMap, deptMap };
+  return { collegeMap, deptMap };
 }
 
 async function seedServiceUnitsAndReasons() {
@@ -365,9 +502,10 @@ async function seedStaffUsers(unitMap: Map<string, string>) {
   }
 }
 
-async function seedSampleStudents(schoolMap: Map<string, string>, deptMap: Map<string, string>) {
-  const soeec = schoolMap.get('SOEEC')!;
-  const somcme = schoolMap.get('SOMCME')!;
+async function seedSampleStudents(collegeMap: Map<string, string>, deptMap: Map<string, string>) {
+  const coeec = collegeMap.get('CoEEC')!;
+  const comcme = collegeMap.get('CoMCME')!;
+  const fpd = collegeMap.get('FPD')!;
   const se = deptMap.get('SE')!;
   const me = deptMap.get('ME')!;
   const now = new Date();
@@ -379,7 +517,9 @@ async function seedSampleStudents(schoolMap: Map<string, string>, deptMap: Map<s
         fullName: 'Abebe Kebede',
         category: StudentCategory.REGULAR,
         yearLevel: 5,
-        schoolId: soeec,
+        admissionYearStart: 2021,
+        registrationStatus: RegistrationStatus.GRADUATING,
+        collegeId: coeec,
         deptId: se,
         hasJoinedDepartment: true,
         isDormResident: true,
@@ -391,21 +531,25 @@ async function seedSampleStudents(schoolMap: Map<string, string>, deptMap: Map<s
         studentId: 'UGR/10002/14',
         fullName: 'Sara Mohammed',
         category: StudentCategory.REGULAR,
-        yearLevel: 4,
-        schoolId: somcme,
+        yearLevel: 5,
+        admissionYearStart: 2021,
+        registrationStatus: RegistrationStatus.ON_CAMPUS,
+        collegeId: comcme,
         deptId: me,
         hasJoinedDepartment: true,
-        isDormResident: false,
+        isDormResident: true,
         academicStatus: AcademicStatus.ACTIVE,
         verificationSource: 'SEED',
         importedAt: now,
       },
       {
-        studentId: 'UGR/10003/17',
+        studentId: 'UGR/10003/18',
         fullName: 'Dawit Tesfaye',
         category: StudentCategory.REGULAR,
         yearLevel: 1,
-        schoolId: soeec,
+        admissionYearStart: 2026,
+        registrationStatus: RegistrationStatus.ON_CAMPUS,
+        collegeId: fpd,
         deptId: null,
         hasJoinedDepartment: false,
         isDormResident: true,
@@ -418,7 +562,9 @@ async function seedSampleStudents(schoolMap: Map<string, string>, deptMap: Map<s
         fullName: 'Hanna Bekele',
         category: StudentCategory.EXTENSION,
         yearLevel: 4,
-        schoolId: soeec,
+        admissionYearStart: 2022,
+        registrationStatus: RegistrationStatus.OFF_CAMPUS,
+        collegeId: coeec,
         deptId: se,
         hasJoinedDepartment: true,
         isDormResident: false,
@@ -431,7 +577,9 @@ async function seedSampleStudents(schoolMap: Map<string, string>, deptMap: Map<s
         fullName: 'Yonas Alemayehu',
         category: StudentCategory.POSTGRADUATE,
         yearLevel: 2,
-        schoolId: somcme,
+        admissionYearStart: 2023,
+        registrationStatus: RegistrationStatus.GRADUATING,
+        collegeId: comcme,
         deptId: me,
         hasJoinedDepartment: true,
         isDormResident: true,
@@ -443,8 +591,10 @@ async function seedSampleStudents(schoolMap: Map<string, string>, deptMap: Map<s
         studentId: 'UGR/10004/16',
         fullName: 'Mekdes Tadesse',
         category: StudentCategory.REGULAR,
-        yearLevel: 3,
-        schoolId: soeec,
+        yearLevel: 4,
+        admissionYearStart: 2023,
+        registrationStatus: RegistrationStatus.DISMISSED,
+        collegeId: coeec,
         deptId: se,
         hasJoinedDepartment: true,
         isDormResident: true,
@@ -463,13 +613,13 @@ async function main(): Promise<void> {
 
   await connectWithRetry();
 
-  const { schoolMap, deptMap } = await seedSchoolsAndDepartments();
+  const { collegeMap, deptMap } = await seedCollegesAndDepartments();
   const unitMap = await seedServiceUnitsAndReasons();
   await seedRoutingRules(unitMap);
   await seedStaffUsers(unitMap);
 
   if (process.env.NODE_ENV !== 'production') {
-    await seedSampleStudents(schoolMap, deptMap);
+    await seedSampleStudents(collegeMap, deptMap);
   }
 
   console.info(`Seed completed successfully in ${((Date.now() - startedAt) / 1000).toFixed(2)}s.`);

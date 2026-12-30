@@ -7,7 +7,7 @@ export const createInvitationSchema = z.object({
   role: z.nativeEnum(Role),
   serviceUnitId: z.string().min(1).optional(),
   deptId: z.string().min(1).optional(),
-  schoolId: z.string().min(1).optional(),
+  collegeId: z.string().min(1).optional(),
   entityId: z.string().min(1).optional(),
 });
 

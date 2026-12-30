@@ -2,14 +2,18 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   buildOfficialFullName,
+  computeYearLevel,
   detectPortalChallenge,
   extractStudentIdFromOption,
   filterExactNameMatches,
+  inferEnrollmentFromStudentId,
   mapPortalStatusToAcademicStatus,
-  matchDepartmentFromPortal,
+  matchAcademicUnitFromPortal,
   matchSelect2Option,
   normalizeFullName,
   normalizeStudentId,
+  parseAdmissionYearStart,
+  parsePortalRegistrationStatus,
   parseYearLevelFromBatch,
 } from '../../src/integrations/portalVerification/portalMapper.js';
 import { MockPortalVerificationService } from '../../src/integrations/portalVerification/mockPortalVerification.service.js';
@@ -36,8 +40,8 @@ describe('portalMapper', () => {
         grandfatherName: 'Lemma',
         fullName: 'Abebe Kebede Lemma',
         department: 'Software Engineering',
-        batch: '2014',
-        status: 'Active',
+        batch: '2023/2024',
+        status: 'On Campus',
         photoUrl: null,
       },
       {
@@ -46,8 +50,8 @@ describe('portalMapper', () => {
         grandfatherName: 'Tola',
         fullName: 'Abebe Kebede Tola',
         department: 'Civil Engineering',
-        batch: '2014',
-        status: 'Active',
+        batch: '2023/2024',
+        status: 'On Campus',
         photoUrl: null,
       },
     ];
@@ -74,35 +78,213 @@ describe('portalMapper', () => {
     assert.equal(mismatch.ambiguous, false);
   });
 
-  it('maps portal status strings to AcademicStatus cleanly', () => {
-    assert.equal(mapPortalStatusToAcademicStatus('Active Student'), 'ACTIVE');
+  it('parses registration status and maps portal status strings to AcademicStatus cleanly', () => {
+    assert.equal(parsePortalRegistrationStatus('On-Campus'), 'ON_CAMPUS');
+    assert.equal(parsePortalRegistrationStatus('In Campus'), 'ON_CAMPUS');
+    assert.equal(parsePortalRegistrationStatus('Off Campus'), 'OFF_CAMPUS');
+    assert.equal(parsePortalRegistrationStatus('Graduate / Alumnus'), 'GRADUATED');
+    assert.equal(parsePortalRegistrationStatus('Graduating Candidate'), 'GRADUATING');
+    assert.equal(parsePortalRegistrationStatus('Withdrawn'), 'WITHDRAWN');
+    assert.equal(parsePortalRegistrationStatus('Dismissed'), 'DISMISSED');
+    assert.equal(parsePortalRegistrationStatus('Something Unknown'), 'UNKNOWN');
+
+    assert.equal(mapPortalStatusToAcademicStatus('On-Campus'), 'ACTIVE');
+    assert.equal(mapPortalStatusToAcademicStatus('Off Campus'), 'ACTIVE');
     assert.equal(mapPortalStatusToAcademicStatus('Graduating Candidate'), 'GRADUATING');
     assert.equal(mapPortalStatusToAcademicStatus('Graduate / Alumnus'), 'CLEARED_GRADUATED');
     assert.equal(mapPortalStatusToAcademicStatus('Withdrawn'), 'WITHDRAWN');
     assert.equal(mapPortalStatusToAcademicStatus('Dismissed'), 'DISMISSED');
   });
 
-  it('matches department aliases and keeps pre-dept/unknown strings unmapped', () => {
+  it('derives enrollment category and dorm residency from Student ID prefix', () => {
+    assert.deepEqual(inferEnrollmentFromStudentId(' ugr/10001/14 '), {
+      category: 'REGULAR',
+      isDormResident: true,
+      source: 'ID_PREFIX_UGR',
+    });
+    assert.deepEqual(inferEnrollmentFromStudentId('PGR/30001/16'), {
+      category: 'POSTGRADUATE',
+      isDormResident: true,
+      source: 'ID_PREFIX_PGR',
+    });
+    assert.deepEqual(inferEnrollmentFromStudentId('EXT/20001/15'), {
+      category: null,
+      isDormResident: false,
+      source: 'ID_PREFIX_OTHER',
+    });
+  });
+
+  it('resolves DB-backed departments (auto-college), college-only divisions, and aliases', () => {
+    const colleges = [
+      {
+        id: 'c-coans',
+        code: 'CoANS',
+        name: 'College of Applied Natural Sciences',
+        aliases: ['Applied Natural Sciences'],
+        programDurationYears: 4,
+        isDivision: false,
+      },
+      {
+        id: 'c-coeec',
+        code: 'CoEEC',
+        name: 'College of Electrical Engineering and Computing',
+        aliases: [],
+        programDurationYears: 5,
+        isDivision: false,
+      },
+      {
+        id: 'c-fpd',
+        code: 'FPD',
+        name: 'Freshman Programs Division',
+        aliases: ['Freshman', 'Pre-Engineering'],
+        programDurationYears: 1,
+        isDivision: true,
+      },
+    ];
     const departments = [
-      { id: 'd-cse', code: 'CSE', name: 'Computer Science and Engineering', schoolId: 's-soeec' },
-      { id: 'd-me', code: 'ME', name: 'Mechanical Engineering', schoolId: 's-somcme' },
+      {
+        id: 'd-se',
+        code: 'SE',
+        name: 'Software Engineering',
+        aliases: ['Software Eng'],
+        collegeId: 'c-coeec',
+        programDurationYears: null,
+      },
+      {
+        id: 'd-pharm',
+        code: 'PHARM',
+        name: 'Pharmacy',
+        aliases: ['BPharm'],
+        collegeId: 'c-coans',
+        programDurationYears: 5,
+      },
+      {
+        id: 'd-chm',
+        code: 'CHM',
+        name: 'Applied Chemistry',
+        aliases: ['Industrial Chemistry'],
+        collegeId: 'c-coans',
+        programDurationYears: null,
+      },
     ];
 
-    assert.deepEqual(matchDepartmentFromPortal('Computer Science & Engineering', departments), {
-      deptId: 'd-cse',
-      schoolId: 's-soeec',
+    assert.deepEqual(
+      matchAcademicUnitFromPortal('Department of Software Engineering', colleges, departments),
+      {
+        deptId: 'd-se',
+        collegeId: 'c-coeec',
+        hasJoinedDepartment: true,
+        matchedBy: 'DEPARTMENT',
+        programDurationYears: 5,
+      },
+    );
+    assert.deepEqual(
+      matchAcademicUnitFromPortal(
+        'BSc Degree in Software Engineering (Undergraduate Regular)',
+        colleges,
+        departments,
+      ),
+      {
+        deptId: 'd-se',
+        collegeId: 'c-coeec',
+        hasJoinedDepartment: true,
+        matchedBy: 'DEPARTMENT',
+        programDurationYears: 5,
+      },
+    );
+    assert.deepEqual(matchAcademicUnitFromPortal('Pharmacy', colleges, departments), {
+      deptId: 'd-pharm',
+      collegeId: 'c-coans',
       hasJoinedDepartment: true,
+      matchedBy: 'DEPARTMENT',
+      programDurationYears: 5,
     });
-    assert.deepEqual(matchDepartmentFromPortal('Freshman', departments), {
+    assert.deepEqual(matchAcademicUnitFromPortal('Industrial Chemistry', colleges, departments), {
+      deptId: 'd-chm',
+      collegeId: 'c-coans',
+      hasJoinedDepartment: true,
+      matchedBy: 'DEPARTMENT',
+      programDurationYears: 4,
+    });
+    assert.deepEqual(matchAcademicUnitFromPortal('Freshman', colleges, departments), {
       deptId: null,
-      schoolId: null,
+      collegeId: 'c-fpd',
       hasJoinedDepartment: false,
+      matchedBy: 'COLLEGE',
+      programDurationYears: 1,
     });
-    assert.deepEqual(matchDepartmentFromPortal('Unknown New Department', departments), {
+    assert.deepEqual(matchAcademicUnitFromPortal('Unknown New Dept', colleges, departments), {
       deptId: null,
-      schoolId: null,
+      collegeId: null,
       hasJoinedDepartment: false,
+      matchedBy: 'NONE',
+      programDurationYears: null,
     });
+  });
+
+  it('parses admission years and computes year level after Meskerem respecting status', () => {
+    assert.equal(parseAdmissionYearStart('2023/2024'), 2023);
+    assert.equal(parseAdmissionYearStart('2023/24'), 2023);
+    assert.equal(parseAdmissionYearStart('2016'), 2023); // EC -> Gregorian
+    assert.equal(parseAdmissionYearStart('2024'), 2024);
+    assert.equal(parseAdmissionYearStart('Unknown'), null);
+
+    // December 2026 (after Meskerem 2026): 2023/2024 cohort is in Year 4
+    const dec2026 = new Date('2026-12-30T00:00:00Z');
+    assert.deepEqual(
+      computeYearLevel({
+        admissionYearStart: 2023,
+        programDurationYears: 5,
+        registrationStatus: 'ON_CAMPUS',
+        now: dec2026,
+      }),
+      { yearLevel: 4, isEstimated: false, needsConfirmation: false, isGraduated: false },
+    );
+
+    // August 2026 (before Meskerem 2026): still in 2025/2026 academic year -> Year 3
+    const aug2026 = new Date('2026-08-20T00:00:00Z');
+    assert.deepEqual(
+      computeYearLevel({
+        admissionYearStart: 2023,
+        programDurationYears: 5,
+        registrationStatus: 'ON_CAMPUS',
+        now: aug2026,
+      }),
+      { yearLevel: 3, isEstimated: false, needsConfirmation: false, isGraduated: false },
+    );
+
+    // Capped at program duration (4 yrs for Applied Sciences)
+    assert.deepEqual(
+      computeYearLevel({
+        admissionYearStart: 2020,
+        programDurationYears: 4,
+        registrationStatus: 'ON_CAMPUS',
+        now: dec2026,
+      }),
+      { yearLevel: 4, isEstimated: false, needsConfirmation: false, isGraduated: false },
+    );
+
+    // OFF_CAMPUS flags as estimated / needsConfirmation
+    assert.deepEqual(
+      computeYearLevel({
+        admissionYearStart: 2023,
+        programDurationYears: 5,
+        registrationStatus: 'OFF_CAMPUS',
+        now: dec2026,
+      }),
+      { yearLevel: 4, isEstimated: true, needsConfirmation: true, isGraduated: false },
+    );
+
+    // GRADUATED stops incrementing at program duration
+    assert.deepEqual(
+      computeYearLevel({
+        admissionYearStart: 2019,
+        programDurationYears: 5,
+        registrationStatus: 'GRADUATED',
+        now: dec2026,
+      }),
+      { yearLevel: 5, isEstimated: false, needsConfirmation: false, isGraduated: true },
+    );
   });
 
   it('parses year level defensively and detects portal challenges', () => {
@@ -137,8 +319,8 @@ describe('MockPortalVerificationService', () => {
         grandfatherName: 'Lemma',
         officialStudentId: 'UGR/10001/14',
         departmentRaw: 'Software Engineering',
-        batchRaw: '2014',
-        statusRaw: 'Active',
+        batchRaw: '2023/2024',
+        statusRaw: 'On Campus',
         photoUrl: null,
       },
     ]);

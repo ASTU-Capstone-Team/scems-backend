@@ -86,11 +86,17 @@ export class PrismaStudentSyncService implements StudentSyncService {
           fullName: row.fullName.trim(),
           category: row.category,
           yearLevel: row.yearLevel,
-          schoolId: row.schoolId,
+          collegeId: row.collegeId,
           deptId: row.deptId,
           hasJoinedDepartment: row.hasJoinedDepartment,
           isDormResident: row.isDormResident,
           academicStatus: row.academicStatus,
+          ...(row.admissionYearStart !== undefined
+            ? { admissionYearStart: row.admissionYearStart }
+            : {}),
+          ...(row.registrationStatus !== undefined
+            ? { registrationStatus: row.registrationStatus }
+            : {}),
           importedAt: now,
         },
         create: {
@@ -98,11 +104,13 @@ export class PrismaStudentSyncService implements StudentSyncService {
           fullName: row.fullName.trim(),
           category: row.category,
           yearLevel: row.yearLevel,
-          schoolId: row.schoolId,
+          collegeId: row.collegeId,
           deptId: row.deptId,
           hasJoinedDepartment: row.hasJoinedDepartment,
           isDormResident: row.isDormResident,
           academicStatus: row.academicStatus,
+          admissionYearStart: row.admissionYearStart ?? null,
+          registrationStatus: row.registrationStatus ?? null,
           importedAt: now,
         },
       });

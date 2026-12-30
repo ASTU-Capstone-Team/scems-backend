@@ -1,6 +1,7 @@
 import type {
   AcademicStatus,
   Prisma,
+  RegistrationStatus,
   StudentCategory,
   StudentVerificationSource,
 } from '@prisma/client';
@@ -11,12 +12,16 @@ export interface StudentRecord {
   fullName: string;
   category: StudentCategory | null;
   yearLevel: number | null;
-  schoolId: string | null;
+  admissionYearStart: number | null;
+  registrationStatus: RegistrationStatus | null;
+  collegeId: string | null;
   deptId: string | null;
   hasJoinedDepartment: boolean;
   isDormResident: boolean;
   academicStatus: AcademicStatus;
   exitFlag: boolean;
+  profileConfirmedAt: Date | null;
+  profileOverrideFlag: boolean;
   portalStatusRaw: string | null;
   portalDepartmentRaw: string | null;
   portalBatchRaw: string | null;
@@ -36,11 +41,13 @@ export interface UpsertStudentInput {
   fullName: string;
   category: StudentCategory;
   yearLevel: number;
-  schoolId: string;
+  collegeId: string;
   deptId: string | null;
   hasJoinedDepartment: boolean;
   isDormResident: boolean;
   academicStatus: AcademicStatus;
+  admissionYearStart?: number | null;
+  registrationStatus?: RegistrationStatus | null;
 }
 
 /**

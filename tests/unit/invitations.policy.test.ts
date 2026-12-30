@@ -9,7 +9,7 @@ describe('invitation authorization policy (FR-AUTH-06 / BR-10)', () => {
   it('allows Admin to invite Registrar without scope IDs and forbids Entity Validators', () => {
     assert.doesNotThrow(() =>
       validateInvitationTargetPolicy(
-        { role: 'ADMIN', deptId: null, schoolId: null },
+        { role: 'ADMIN', deptId: null, collegeId: null },
         { role: 'REGISTRAR' },
       ),
     );
@@ -17,7 +17,7 @@ describe('invitation authorization policy (FR-AUTH-06 / BR-10)', () => {
     assert.throws(
       () =>
         validateInvitationTargetPolicy(
-          { role: 'ADMIN', deptId: null, schoolId: null },
+          { role: 'ADMIN', deptId: null, collegeId: null },
           { role: 'REGISTRAR', deptId: 'dept-1' },
         ),
       /must not include scope IDs/,
@@ -26,7 +26,7 @@ describe('invitation authorization policy (FR-AUTH-06 / BR-10)', () => {
     assert.throws(
       () =>
         validateInvitationTargetPolicy(
-          { role: 'ADMIN', deptId: null, schoolId: null },
+          { role: 'ADMIN', deptId: null, collegeId: null },
           { role: 'ENTITY_VALIDATOR', entityId: 'ent-1' },
         ),
       /cannot invite role ENTITY_VALIDATOR/,
@@ -37,7 +37,7 @@ describe('invitation authorization policy (FR-AUTH-06 / BR-10)', () => {
     assert.throws(
       () =>
         validateInvitationTargetPolicy(
-          { role: 'ADMIN', deptId: null, schoolId: null },
+          { role: 'ADMIN', deptId: null, collegeId: null },
           { role: 'DEPT_HEAD' },
         ),
       /requires deptId/,
@@ -46,26 +46,26 @@ describe('invitation authorization policy (FR-AUTH-06 / BR-10)', () => {
     assert.throws(
       () =>
         validateInvitationTargetPolicy(
-          { role: 'ADMIN', deptId: null, schoolId: null },
-          { role: 'SCHOOL_DEAN' },
+          { role: 'ADMIN', deptId: null, collegeId: null },
+          { role: 'COLLEGE_DEAN' },
         ),
-      /requires schoolId/,
+      /requires collegeId/,
     );
 
     assert.throws(
       () =>
         validateInvitationTargetPolicy(
-          { role: 'ADMIN', deptId: null, schoolId: null },
+          { role: 'ADMIN', deptId: null, collegeId: null },
           { role: 'SERVICE_OFFICER' },
         ),
       /requires serviceUnitId/,
     );
   });
 
-  it('restricts Dept Heads and School Deans to ENTITY_VALIDATOR invitations in their own scope', () => {
+  it('restricts Dept Heads and College Deans to ENTITY_VALIDATOR invitations in their own scope', () => {
     assert.doesNotThrow(() =>
       validateInvitationTargetPolicy(
-        { role: 'DEPT_HEAD', deptId: 'dept-me', schoolId: null },
+        { role: 'DEPT_HEAD', deptId: 'dept-me', collegeId: null },
         { role: 'ENTITY_VALIDATOR', entityId: 'ent-store' },
       ),
     );
@@ -73,7 +73,7 @@ describe('invitation authorization policy (FR-AUTH-06 / BR-10)', () => {
     assert.throws(
       () =>
         validateInvitationTargetPolicy(
-          { role: 'DEPT_HEAD', deptId: 'dept-me', schoolId: null },
+          { role: 'DEPT_HEAD', deptId: 'dept-me', collegeId: null },
           { role: 'REGISTRAR' },
         ),
       /can only invite ENTITY_VALIDATOR/,
@@ -81,10 +81,10 @@ describe('invitation authorization policy (FR-AUTH-06 / BR-10)', () => {
 
     assert.equal(
       canManageInvitationScope(
-        { role: 'DEPT_HEAD', deptId: 'dept-me', schoolId: null },
+        { role: 'DEPT_HEAD', deptId: 'dept-me', collegeId: null },
         {
           role: 'ENTITY_VALIDATOR',
-          entity: { ownerType: 'DEPARTMENT', deptId: 'dept-me', schoolId: null },
+          entity: { ownerType: 'DEPARTMENT', deptId: 'dept-me', collegeId: null },
         },
       ),
       true,
@@ -92,10 +92,10 @@ describe('invitation authorization policy (FR-AUTH-06 / BR-10)', () => {
 
     assert.equal(
       canManageInvitationScope(
-        { role: 'DEPT_HEAD', deptId: 'dept-me', schoolId: null },
+        { role: 'DEPT_HEAD', deptId: 'dept-me', collegeId: null },
         {
           role: 'ENTITY_VALIDATOR',
-          entity: { ownerType: 'DEPARTMENT', deptId: 'dept-se', schoolId: null },
+          entity: { ownerType: 'DEPARTMENT', deptId: 'dept-se', collegeId: null },
         },
       ),
       false,
@@ -103,10 +103,10 @@ describe('invitation authorization policy (FR-AUTH-06 / BR-10)', () => {
 
     assert.equal(
       canManageInvitationScope(
-        { role: 'SCHOOL_DEAN', deptId: null, schoolId: 'school-1' },
+        { role: 'COLLEGE_DEAN', deptId: null, collegeId: 'college-1' },
         {
           role: 'ENTITY_VALIDATOR',
-          entity: { ownerType: 'SCHOOL', deptId: null, schoolId: 'school-1' },
+          entity: { ownerType: 'COLLEGE', deptId: null, collegeId: 'college-1' },
         },
       ),
       true,
@@ -114,10 +114,10 @@ describe('invitation authorization policy (FR-AUTH-06 / BR-10)', () => {
 
     assert.equal(
       canManageInvitationScope(
-        { role: 'SCHOOL_DEAN', deptId: null, schoolId: 'school-1' },
+        { role: 'COLLEGE_DEAN', deptId: null, collegeId: 'college-1' },
         {
           role: 'ENTITY_VALIDATOR',
-          entity: { ownerType: 'DEPARTMENT', deptId: 'dept-se', schoolId: null },
+          entity: { ownerType: 'DEPARTMENT', deptId: 'dept-se', collegeId: null },
         },
       ),
       false,
@@ -128,7 +128,7 @@ describe('invitation authorization policy (FR-AUTH-06 / BR-10)', () => {
     assert.throws(
       () =>
         validateInvitationTargetPolicy(
-          { role: 'STUDENT', deptId: null, schoolId: null },
+          { role: 'STUDENT', deptId: null, collegeId: null },
           { role: 'ENTITY_VALIDATOR', entityId: 'ent-1' },
         ),
       /do not have permission/,

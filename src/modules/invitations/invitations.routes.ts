@@ -36,8 +36,8 @@ invitationsRouter.post(
   acceptInvitationHandler,
 );
 
-// Authenticated inviter routes (Admin, Dept Head, School Dean)
-invitationsRouter.use(requireAuth, requireRole('ADMIN', 'DEPT_HEAD', 'SCHOOL_DEAN'));
+// Authenticated inviter routes (Admin, Dept Head, College Dean)
+invitationsRouter.use(requireAuth, requireRole('ADMIN', 'DEPT_HEAD', 'COLLEGE_DEAN'));
 
 invitationsRouter.get('/', validate({ query: listInvitationsQuerySchema }), listInvitationsHandler);
 invitationsRouter.post('/', validate({ body: createInvitationSchema }), createInvitationHandler);
