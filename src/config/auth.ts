@@ -79,11 +79,10 @@ export const auth = betterAuth({
     expiresIn: 60 * 60 * 24 * 7, // 7 days
     updateAge: 60 * 60 * 24,
     freshAge: 60 * 15,
+    // Disabled so role/scope updates, account deactivation, and async student portal
+    // verification take effect immediately on every request (prevents stale 403 loops).
     cookieCache: {
-      enabled: true,
-      maxAge: 60 * 5,
-      strategy: 'compact',
-      refreshCache: false,
+      enabled: false,
     },
   },
 
@@ -213,7 +212,7 @@ export const auth = betterAuth({
         required: false,
         input: false,
       },
-      schoolId: {
+      collegeId: {
         type: 'string',
         required: false,
         input: false,
