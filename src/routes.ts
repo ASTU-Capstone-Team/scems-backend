@@ -7,6 +7,7 @@ import { officerRouter } from './modules/clearance/officer.routes.js';
 import { holdsRouter } from './modules/holds/holds.routes.js';
 import { invitationsRouter } from './modules/invitations/invitations.routes.js';
 import { studentsRouter } from './modules/students/students.routes.js';
+import { rejectionReasonsRouter } from './modules/units/rejectionReasons.routes.js';
 
 export const apiRouter = Router();
 
@@ -33,6 +34,7 @@ apiRouter.use('/invitations', invitationsRouter);
 apiRouter.use('/clearance', clearanceRouter);
 apiRouter.use('/officer', officerRouter);
 apiRouter.use('/holds', holdsRouter);
+apiRouter.use('/rejection-reasons', rejectionReasonsRouter);
 
 // Phase 3+ module routers will be mounted here (/admin, /units, /entities, /holds,
 // /clearance, /prerequisites, /certificates, /reports, /audit-logs).
