@@ -19,7 +19,7 @@ enum Role {
   DORMITORY_OFFICER
   ENTITY_VALIDATOR
   DEPT_HEAD
-  SCHOOL_DEAN
+  COLLEGE_DEAN
   REGISTRAR
   ADMIN
 }
@@ -50,8 +50,8 @@ enum RequestStatus {
   IN_SERVICE_CLEARANCE
   IN_DEPT_ENTITY_CLEARANCE
   PENDING_DEPT_HEAD
-  IN_SCHOOL_ENTITY_CLEARANCE
-  PENDING_SCHOOL_DEAN
+  IN_COLLEGE_ENTITY_CLEARANCE
+  PENDING_COLLEGE_DEAN
   PENDING_REGISTRAR
   FINALIZED
   CANCELLED
@@ -69,14 +69,24 @@ enum StageType {
   DORMITORY
   DEPT_ENTITY
   DEPT_HEAD
-  SCHOOL_ENTITY
-  SCHOOL_DEAN
+  COLLEGE_ENTITY
+  COLLEGE_DEAN
   REGISTRAR
 }
 
 enum EntityOwnerType {
   DEPARTMENT
-  SCHOOL
+  COLLEGE
+}
+
+enum RegistrationStatus {
+  ON_CAMPUS
+  OFF_CAMPUS
+  GRADUATED
+  GRADUATING
+  WITHDRAWN
+  DISMISSED
+  UNKNOWN
 }
 
 enum PrerequisiteType {
@@ -166,7 +176,7 @@ model User {
   linkedStudentId String? @unique @map("linked_student_id")
   serviceUnitId   String? @map("service_unit_id")
   deptId          String? @map("dept_id")
-  schoolId        String? @map("school_id")
+  collegeId       String? @map("college_id")
   // BR-12: Partial unique index (WHERE entity_id IS NOT NULL AND is_active = true) added in SQL migration
   entityId        String? @map("entity_id")
 
@@ -177,7 +187,7 @@ model User {
   linkedStudent   Student?         @relation("UserStudentLink", fields: [linkedStudentId], references: [id], onDelete: SetNull)
   serviceUnit     ServiceUnit?     @relation("ServiceUnitOfficers", fields: [serviceUnitId], references: [id], onDelete: SetNull)
   department      Department?      @relation("DepartmentHeads", fields: [deptId], references: [id], onDelete: SetNull)
-  school          School?          @relation("SchoolDeans", fields: [schoolId], references: [id], onDelete: SetNull)
+  college         College?         @relation("CollegeDeans", fields: [collegeId], references: [id], onDelete: SetNull)
   clearanceEntity ClearanceEntity? @relation("EntityValidators", fields: [entityId], references: [id], onDelete: SetNull)
 
   // Better Auth relations
@@ -205,7 +215,7 @@ model User {
   @@index([role])
   @@index([serviceUnitId])
   @@index([deptId])
-  @@index([schoolId])
+  @@index([collegeId])
   @@index([entityId])
   @@index([isActive])
   @@index([verificationStatus, verificationDeadlineAt])
@@ -279,7 +289,7 @@ model Invitation {
   // Target scope assigned upon acceptance
   serviceUnitId String? @map("service_unit_id")
   deptId        String? @map("dept_id")
-  schoolId      String? @map("school_id")
+  collegeId     String? @map("college_id")
   entityId      String? @map("entity_id")
 
   createdAt DateTime @default(now()) @map("created_at")
@@ -289,7 +299,7 @@ model Invitation {
   acceptedUser User?            @relation("InvitationAcceptor", fields: [acceptedUserId], references: [id], onDelete: SetNull)
   serviceUnit  ServiceUnit?     @relation(fields: [serviceUnitId], references: [id], onDelete: Restrict)
   department   Department?      @relation(fields: [deptId], references: [id], onDelete: Restrict)
-  school       School?          @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  college      College?         @relation(fields: [collegeId], references: [id], onDelete: Restrict)
   entity       ClearanceEntity? @relation(fields: [entityId], references: [id], onDelete: Restrict)
 
   @@index([email, status])
@@ -302,42 +312,48 @@ model Invitation {
 // 2. ORGANIZATIONAL STRUCTURE, SERVICE UNITS & ROUTING (BR-06)
 // =============================================================================
 
-model School {
-  id        String   @id @default(cuid())
-  code      String   @unique
-  name      String   @unique
-  isActive  Boolean  @default(true) @map("is_active")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+model College {
+  id                   String   @id @default(cuid())
+  code                 String   @unique
+  name                 String   @unique
+  programDurationYears Int      @default(4) @map("program_duration_years")
+  aliases              String[] @default([])
+  isDivision           Boolean  @default(false) @map("is_division")
+  isActive             Boolean  @default(true) @map("is_active")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
 
   departments       Department[]
   students          Student[]
-  deans             User[]            @relation("SchoolDeans")
+  deans             User[]            @relation("CollegeDeans")
   invitations       Invitation[]
   clearanceEntities ClearanceEntity[]
   clearanceSteps    ClearanceStep[]
 
-  @@map("schools")
+  @@map("colleges")
 }
 
 model Department {
-  id        String   @id @default(cuid())
-  schoolId  String   @map("school_id")
-  code      String
-  name      String
-  isActive  Boolean  @default(true) @map("is_active")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id                   String   @id @default(cuid())
+  collegeId            String   @map("college_id")
+  code                 String
+  name                 String
+  // Optional override of parent college default duration (e.g., Pharmacy = 5 yrs under CoANS)
+  programDurationYears Int?     @map("program_duration_years")
+  aliases              String[] @default([])
+  isActive             Boolean  @default(true) @map("is_active")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
 
-  school            School            @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  college           College           @relation(fields: [collegeId], references: [id], onDelete: Restrict)
   students          Student[]
   heads             User[]            @relation("DepartmentHeads")
   invitations       Invitation[]
   clearanceEntities ClearanceEntity[]
   clearanceSteps    ClearanceStep[]
 
-  @@unique([schoolId, code])
-  @@index([schoolId])
+  @@unique([collegeId, code])
+  @@index([collegeId])
   @@map("departments")
 }
 
@@ -407,16 +423,20 @@ model Student {
   // Official university Student ID (e.g., UGR/12345/14). Strictly unchanged on LOST_ID replacement.
   studentId           String           @unique @map("student_id")
   fullName            String           @map("full_name")
-  // Nullable when created from ASTU portal before category/year/school mapping is confirmed
+  // Nullable when created from ASTU portal before category/year/college mapping is confirmed
   category            StudentCategory?
-  yearLevel           Int?             @map("year_level")
-  schoolId            String?          @map("school_id")
+  yearLevel           Int?                @map("year_level")
+  admissionYearStart  Int?                @map("admission_year_start")
+  registrationStatus  RegistrationStatus? @map("registration_status")
+  collegeId           String?             @map("college_id")
   // Nullable until student joins a department (drives BR-03 / BR-04)
-  deptId              String?          @map("dept_id")
-  hasJoinedDepartment Boolean          @default(false) @map("has_joined_department")
-  isDormResident      Boolean          @default(false) @map("is_dorm_resident")
-  academicStatus      AcademicStatus   @default(ACTIVE) @map("academic_status")
-  exitFlag            Boolean          @default(false) @map("exit_flag")
+  deptId              String?             @map("dept_id")
+  hasJoinedDepartment Boolean             @default(false) @map("has_joined_department")
+  isDormResident      Boolean             @default(false) @map("is_dorm_resident")
+  academicStatus      AcademicStatus      @default(ACTIVE) @map("academic_status")
+  exitFlag            Boolean             @default(false) @map("exit_flag")
+  profileConfirmedAt  DateTime?           @map("profile_confirmed_at")
+  profileOverrideFlag Boolean             @default(false) @map("profile_override_flag")
 
   // Raw snapshot from ASTU portal verification
   portalFirstName     String?                   @map("portal_first_name")
@@ -433,13 +453,13 @@ model Student {
   createdAt  DateTime  @default(now()) @map("created_at")
   updatedAt  DateTime  @updatedAt @map("updated_at")
 
-  school            School?            @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  college           College?           @relation(fields: [collegeId], references: [id], onDelete: Restrict)
   department        Department?        @relation(fields: [deptId], references: [id], onDelete: Restrict)
   userAccount       User?              @relation("UserStudentLink")
   clearanceRequests ClearanceRequest[]
   holds             StudentHold[]
 
-  @@index([schoolId])
+  @@index([collegeId])
   @@index([deptId])
   @@index([category])
   @@index([academicStatus])
@@ -471,17 +491,17 @@ model StudentVerificationAttempt {
 }
 
 // =============================================================================
-// 4. DYNAMIC SUB-ENTITIES & CHECKLISTS (Dept & Pre-Dept School)
+// 4. DYNAMIC SUB-ENTITIES & CHECKLISTS (Dept & Pre-Dept College)
 // =============================================================================
 
-// Created/deactivated by DEPT_HEAD (own dept) or SCHOOL_DEAN (own school, pre-dept students).
+// Created/deactivated by DEPT_HEAD (own dept) or COLLEGE_DEAN (own college, pre-dept students).
 // Contents (EntityChecklistItem) and default presence rules are managed by the assigned ENTITY_VALIDATOR.
 model ClearanceEntity {
   id                       String          @id @default(cuid())
   ownerType                EntityOwnerType @map("owner_type")
-  // SQL CHECK enforces exactly one of dept_id (DEPARTMENT) or school_id (SCHOOL) is non-null
+  // SQL CHECK enforces exactly one of dept_id (DEPARTMENT) or college_id (COLLEGE) is non-null
   deptId                   String?         @map("dept_id")
-  schoolId                 String?         @map("school_id")
+  collegeId                String?         @map("college_id")
   name                     String
   description              String?
   applicableClearanceTypes ClearanceType[] @default([GRADUATION, WITHDRAWAL, LOST_ID]) @map("applicable_clearance_types")
@@ -492,19 +512,19 @@ model ClearanceEntity {
   updatedAt                DateTime        @updatedAt @map("updated_at")
 
   department     Department?           @relation(fields: [deptId], references: [id], onDelete: Restrict)
-  school         School?               @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  college        College?              @relation(fields: [collegeId], references: [id], onDelete: Restrict)
   checklistItems EntityChecklistItem[]
   validators     User[]                @relation("EntityValidators")
   invitations    Invitation[]
   clearanceSteps ClearanceStep[]
 
   @@index([ownerType, deptId, isActive])
-  @@index([ownerType, schoolId, isActive])
+  @@index([ownerType, collegeId, isActive])
   @@map("clearance_entities")
 }
 
 // Managed by the entity's assigned ENTITY_VALIDATOR (e.g., Store -> "Tuta", "Screw", "Drawing Instrument").
-// Read-only to DEPT_HEAD / SCHOOL_DEAN; snapshotted into StepChecklistResponse per request.
+// Read-only to DEPT_HEAD / COLLEGE_DEAN; snapshotted into StepChecklistResponse per request.
 model EntityChecklistItem {
   id          String   @id @default(cuid())
   entityId    String   @map("entity_id")
@@ -569,7 +589,7 @@ model ClearanceStep {
   serviceUnitId String? @map("service_unit_id")
   entityId      String? @map("entity_id")
   deptId        String? @map("dept_id")
-  schoolId      String? @map("school_id")
+  collegeId     String? @map("college_id")
 
   status StepStatus @default(PENDING)
 
@@ -599,7 +619,7 @@ model ClearanceStep {
   serviceUnit        ServiceUnit?               @relation(fields: [serviceUnitId], references: [id], onDelete: Restrict)
   entity             ClearanceEntity?           @relation(fields: [entityId], references: [id], onDelete: Restrict)
   department         Department?                @relation(fields: [deptId], references: [id], onDelete: Restrict)
-  school             School?                    @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  college            College?                   @relation(fields: [collegeId], references: [id], onDelete: Restrict)
   rejectionReason    PredefinedRejectionReason? @relation(fields: [rejectionReasonId], references: [id], onDelete: SetNull)
   actedBy            User?                      @relation("StepActor", fields: [actedById], references: [id], onDelete: SetNull)
   waivedBy           User?                      @relation("StepWaiver", fields: [waivedById], references: [id], onDelete: SetNull)
@@ -609,7 +629,7 @@ model ClearanceStep {
   @@index([serviceUnitId, status])
   @@index([entityId, status])
   @@index([deptId, status])
-  @@index([schoolId, status])
+  @@index([collegeId, status])
   @@index([stageType, status])
   @@map("clearance_steps")
 }
@@ -754,7 +774,7 @@ model Certificate {
   studentNameSnapshot   String          @map("student_name_snapshot")
   studentIdSnapshot     String          @map("student_id_snapshot")
   departmentSnapshot    String?         @map("department_snapshot")
-  schoolSnapshot        String          @map("school_snapshot")
+  collegeSnapshot       String          @map("college_snapshot")
   categorySnapshot      StudentCategory @map("category_snapshot")
   clearanceTypeSnapshot ClearanceType   @map("clearance_type_snapshot")
   academicTermSnapshot  String          @map("academic_term_snapshot")
