@@ -108,6 +108,8 @@ const envSchema = z.object({
   VERIFICATION_COOLDOWN_SECONDS: z.coerce.number().int().min(0).max(3600).default(30),
   VERIFICATION_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(10),
   CLEANUP_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(1440).default(60),
+  // Gregorian month when the Ethiopian academic year advances (9 = Meskerem / September)
+  ACADEMIC_YEAR_ADVANCE_MONTH: z.coerce.number().int().min(1).max(12).default(9),
 });
 
 export interface AppEnv {
@@ -147,6 +149,7 @@ export interface AppEnv {
   VERIFICATION_COOLDOWN_SECONDS: number;
   VERIFICATION_MAX_ATTEMPTS: number;
   CLEANUP_INTERVAL_MINUTES: number;
+  ACADEMIC_YEAR_ADVANCE_MONTH: number;
 }
 
 /**
