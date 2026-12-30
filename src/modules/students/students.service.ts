@@ -1,14 +1,17 @@
 import type { Request } from 'express';
 import { DEFAULT_TX_OPTIONS, prisma } from '../../config/db.js';
 import { env } from '../../config/env.js';
-import { normalizeStudentId } from '../../integrations/portalVerification/portalMapper.js';
+import {
+  inferEnrollmentFromStudentId,
+  normalizeStudentId,
+} from '../../integrations/portalVerification/portalMapper.js';
 import {
   kickVerificationQueueWorker,
   portalCircuitBreaker,
 } from '../../integrations/portalVerification/verificationQueue.service.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import { recordAudit } from '../audit/audit.service.js';
-import type { VerifyIdentityInput } from './students.validation.js';
+import type { ConfirmStudentProfileInput, VerifyIdentityInput } from './students.validation.js';
 import {
   assertCanSubmitVerification,
   computeCooldownRemainingSeconds,
@@ -172,8 +175,23 @@ export async function getStudentVerificationStatus(userId: string) {
           hasJoinedDepartment: true,
           category: true,
           yearLevel: true,
-          school: { select: { id: true, code: true, name: true } },
-          department: { select: { id: true, code: true, name: true } },
+          admissionYearStart: true,
+          registrationStatus: true,
+          isDormResident: true,
+          profileConfirmedAt: true,
+          profileOverrideFlag: true,
+          college: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              programDurationYears: true,
+              isDivision: true,
+            },
+          },
+          department: {
+            select: { id: true, code: true, name: true, programDurationYears: true },
+          },
         },
       },
     },
@@ -223,4 +241,183 @@ export async function getStudentVerificationStatus(userId: string) {
     linkedStudent: user.linkedStudent,
     latestAttempt,
   };
+}
+
+/**
+ * Post-verification academic profile confirmation (College, Department, Year Level, Category).
+ * Dormitory residency & REGULAR/POSTGRADUATE categories are enforced from Student ID prefix
+ * (UGR -> REGULAR + dorm true, PGR -> POSTGRADUATE + dorm true, other -> dorm false).
+ */
+export async function confirmStudentProfile(
+  userId: string,
+  input: ConfirmStudentProfileInput,
+  req: Request,
+) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      role: true,
+      linkedStudentId: true,
+      linkedStudent: {
+        select: {
+          id: true,
+          studentId: true,
+          collegeId: true,
+          deptId: true,
+          yearLevel: true,
+          category: true,
+          isDormResident: true,
+          hasJoinedDepartment: true,
+        },
+      },
+    },
+  });
+
+  if (!user?.linkedStudent) {
+    throw new AppError(404, 'STUDENT_NOT_LINKED', 'No linked student record found');
+  }
+
+  const college = await prisma.college.findUnique({
+    where: { id: input.collegeId },
+    select: { id: true, code: true, name: true, isActive: true, isDivision: true },
+  });
+  if (!college || !college.isActive) {
+    throw new AppError(404, 'COLLEGE_NOT_FOUND', 'Active college not found');
+  }
+
+  const requestedDeptId = input.deptId ?? null;
+  if (requestedDeptId) {
+    const dept = await prisma.department.findUnique({
+      where: { id: requestedDeptId },
+      select: { id: true, collegeId: true, isActive: true },
+    });
+    if (!dept || !dept.isActive) {
+      throw new AppError(404, 'DEPARTMENT_NOT_FOUND', 'Active department not found');
+    }
+    if (dept.collegeId !== college.id) {
+      throw new AppError(
+        400,
+        'DEPARTMENT_COLLEGE_MISMATCH',
+        'Selected department does not belong to the selected college',
+      );
+    }
+  }
+
+  const existing = user.linkedStudent;
+  const enrollmentFromId = inferEnrollmentFromStudentId(existing.studentId);
+  const resolvedCategory = enrollmentFromId.category ?? input.category ?? existing.category;
+  if (!resolvedCategory) {
+    throw new AppError(
+      400,
+      'CATEGORY_REQUIRED',
+      'Please select your study category (EXTENSION, POSTGRADUATE, or PHD)',
+    );
+  }
+
+  const overrodePortalValue =
+    (existing.collegeId !== null && existing.collegeId !== college.id) ||
+    (existing.deptId !== null && existing.deptId !== requestedDeptId) ||
+    (existing.yearLevel !== null && existing.yearLevel !== input.yearLevel);
+
+  const now = new Date();
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.student.update({
+      where: { id: existing.id },
+      data: {
+        collegeId: college.id,
+        deptId: requestedDeptId,
+        hasJoinedDepartment: requestedDeptId !== null,
+        yearLevel: input.yearLevel,
+        category: resolvedCategory,
+        isDormResident: enrollmentFromId.isDormResident,
+        profileConfirmedAt: now,
+        profileOverrideFlag: overrodePortalValue ? true : undefined,
+      },
+      select: {
+        id: true,
+        studentId: true,
+        fullName: true,
+        collegeId: true,
+        deptId: true,
+        hasJoinedDepartment: true,
+        yearLevel: true,
+        admissionYearStart: true,
+        registrationStatus: true,
+        category: true,
+        isDormResident: true,
+        academicStatus: true,
+        profileConfirmedAt: true,
+        profileOverrideFlag: true,
+        college: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            programDurationYears: true,
+            isDivision: true,
+          },
+        },
+        department: {
+          select: { id: true, code: true, name: true, programDurationYears: true },
+        },
+      },
+    });
+
+    await recordAudit(tx, {
+      actorId: user.id,
+      actorRole: user.role,
+      action: overrodePortalValue
+        ? 'STUDENT_PROFILE_CONFIRMED_WITH_OVERRIDE'
+        : 'STUDENT_PROFILE_CONFIRMED',
+      entityType: 'STUDENT',
+      entityId: existing.id,
+      oldValue: {
+        collegeId: existing.collegeId,
+        deptId: existing.deptId,
+        yearLevel: existing.yearLevel,
+        category: existing.category,
+        isDormResident: existing.isDormResident,
+      },
+      newValue: {
+        collegeId: updated.collegeId,
+        deptId: updated.deptId,
+        yearLevel: updated.yearLevel,
+        category: updated.category,
+        isDormResident: updated.isDormResident,
+        profileOverrideFlag: updated.profileOverrideFlag,
+      },
+      req,
+    });
+
+    return updated;
+  }, DEFAULT_TX_OPTIONS);
+}
+
+/**
+ * Returns active colleges/divisions and their active departments so verified students
+ * can review and confirm their academic profile via DB-backed dropdowns.
+ */
+export async function listAcademicUnits() {
+  return prisma.college.findMany({
+    where: { isActive: true },
+    orderBy: [{ isDivision: 'asc' }, { name: 'asc' }],
+    select: {
+      id: true,
+      code: true,
+      name: true,
+      programDurationYears: true,
+      isDivision: true,
+      departments: {
+        where: { isActive: true },
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          programDurationYears: true,
+        },
+      },
+    },
+  });
 }
