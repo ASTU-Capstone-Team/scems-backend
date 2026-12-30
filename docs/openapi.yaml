@@ -86,6 +86,118 @@ components:
       type: string
       enum: [PENDING_STUDENT, SUBMITTED, APPROVED, REJECTED]
 
+    ClearanceStep:
+      type: object
+      properties:
+        id:
+          type: string
+        stageType:
+          type: string
+          enum:
+            - SERVICE
+            - DORMITORY
+            - DEPT_ENTITY
+            - DEPT_HEAD
+            - COLLEGE_ENTITY
+            - COLLEGE_DEAN
+            - REGISTRAR
+        stageOrder:
+          type: integer
+        status:
+          $ref: '#/components/schemas/StepStatus'
+        title:
+          type: string
+        serviceUnit:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string }
+            code: { type: string }
+            name: { type: string }
+            isDormitory: { type: boolean }
+        physicalPresenceRequired:
+          type: boolean
+        physicalPresenceNote:
+          type: string
+          nullable: true
+        rejectionReason:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string }
+            label: { type: string }
+        comment:
+          type: string
+          nullable: true
+        studentResubmitNote:
+          type: string
+          nullable: true
+        resubmittedAt:
+          type: string
+          format: date-time
+          nullable: true
+        actedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        openHolds:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              reason: { type: string }
+              amountEtb: { type: string, nullable: true, example: '150.00' }
+              replacementItem: { type: string, nullable: true }
+              createdAt: { type: string, format: date-time }
+
+    ClearanceRequest:
+      type: object
+      properties:
+        id:
+          type: string
+        clearanceType:
+          $ref: '#/components/schemas/ClearanceType'
+        academicTerm:
+          type: string
+        overallStatus:
+          $ref: '#/components/schemas/RequestStatus'
+        currentStage:
+          type: string
+        remarks:
+          type: string
+          nullable: true
+        submittedAt:
+          type: string
+          format: date-time
+        finalizedAt:
+          type: string
+          format: date-time
+          nullable: true
+        student:
+          type: object
+          properties:
+            studentId: { type: string }
+            fullName: { type: string }
+            category:
+              $ref: '#/components/schemas/StudentCategory'
+            college:
+              type: object
+              nullable: true
+            department:
+              type: object
+              nullable: true
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClearanceStep'
+
     ErrorResponse:
       type: object
       required: [success, error]
@@ -441,6 +553,11 @@ paths:
     post:
       tags: [Student Clearance]
       summary: Submit a new clearance request (Verified Student only)
+      description: |
+        Requires a confirmed academic profile (BR-17). Creates the request and its parallel
+        Stage 1 steps from the routing rules (BR-06), writes an audit entry and queues an email.
+        Eligible statuses: GRADUATION needs GRADUATING; ANNUAL needs ACTIVE; WITHDRAWAL and
+        LOST_ID need ACTIVE or DISMISSED.
       requestBody:
         required: true
         content:
@@ -453,27 +570,59 @@ paths:
                   $ref: '#/components/schemas/ClearanceType'
                 academicTerm:
                   type: string
+                  pattern: '^\d{4}-\d{4}-S[12]$'
+                  description: A semester of the current or previous academic year
                   example: 2026-2027-S1
                 remarks:
                   type: string
+                  maxLength: 1000
       responses:
         '201':
           description: Clearance request created with Stage 1 steps
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/ClearanceRequest'
+        '400':
+          description: VALIDATION_ERROR or INVALID_ACADEMIC_TERM
+        '403':
+          description: Caller is not a verified student
         '409':
-          description: Duplicate active request or ineligible status (BR-01)
+          description: >-
+            PROFILE_NOT_CONFIRMED, CLEARANCE_NOT_ELIGIBLE, DUPLICATE_ACTIVE_REQUEST (BR-01) or
+            ROUTING_NOT_CONFIGURED
 
   /api/v1/clearance/requests/me:
     get:
       tags: [Student Clearance]
-      summary: List authenticated student's clearance requests
+      summary: List authenticated student's clearance requests, newest first
       responses:
         '200':
-          description: Student clearance requests
+          description: Student clearance requests with steps and open holds
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ClearanceRequest'
 
   /api/v1/clearance/requests/{id}:
     get:
       tags: [Student Clearance]
-      summary: Get details for a clearance request (owner or authorized staff)
+      summary: Get one clearance request
+      description: |
+        The owning student and the Registrar see every step. A Service or Dormitory Officer sees
+        only their own unit's step (BR-10).
       parameters:
         - in: path
           name: id
@@ -482,7 +631,20 @@ paths:
             type: string
       responses:
         '200':
-          description: Request details including steps, checklists, holds, and prerequisites
+          description: Request with steps and open holds
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/ClearanceRequest'
+        '403':
+          description: Not the owner and no step in the officer's unit
+        '404':
+          description: CLEARANCE_REQUEST_NOT_FOUND
 
   /api/v1/clearance/steps/{stepId}/resubmit:
     post:
