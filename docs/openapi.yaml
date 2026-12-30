@@ -671,16 +671,42 @@ paths:
   /api/v1/officer/queue:
     get:
       tags: [Officer Queues]
-      summary: Scoped queue for Service Officer, Dorm Officer, Validator, Dept Head, or College Dean
+      summary: Scoped queue of clearance steps for the signed-in officer
+      description: |
+        Service and Dormitory Officers see only their own unit (BR-10); the unit is taken from the
+        session, never from the request. Validator, Department Head and College Dean queues are
+        added by the academic track. LOCKED steps are never listed.
       parameters:
         - in: query
           name: status
           schema:
-            $ref: '#/components/schemas/StepStatus'
+            type: string
+            enum: [OPEN, PENDING, REJECTED, APPROVED]
+            default: OPEN
+          description: OPEN means PENDING or REJECTED
+        - in: query
+          name: clearanceType
+          schema:
+            $ref: '#/components/schemas/ClearanceType'
+        - in: query
+          name: category
+          schema:
+            $ref: '#/components/schemas/StudentCategory'
         - in: query
           name: search
+          description: Student ID, student name or department name
           schema:
             type: string
+        - in: query
+          name: submittedFrom
+          schema:
+            type: string
+            format: date
+        - in: query
+          name: submittedTo
+          schema:
+            type: string
+            format: date
         - in: query
           name: page
           schema:
@@ -691,14 +717,17 @@ paths:
           schema:
             type: integer
             default: 20
+            maximum: 100
       responses:
         '200':
-          description: Paginated scoped clearance steps
+          description: Paginated steps with student summary and open hold count
+        '403':
+          description: Not an officer, or no unit assigned
 
   /api/v1/clearance/steps/{stepId}/approve:
     post:
       tags: [Officer Queues]
-      summary: Approve a clearance step (supports PENDING or direct REJECTED -> APPROVED)
+      summary: Approve a pending clearance step in the officer's unit
       parameters:
         - in: path
           name: stepId
@@ -713,18 +742,24 @@ paths:
               properties:
                 note:
                   type: string
+                  maxLength: 1000
                 proctorPaperVerified:
                   type: boolean
+                  description: Must be true for a dormitory step (FR-OFF-05)
       responses:
         '200':
-          description: Step approved and workflow advanced if stage complete
+          description: Step approved, audited and the student notified
+        '400':
+          description: PROCTOR_PAPER_REQUIRED
+        '403':
+          description: The step belongs to another unit
         '409':
-          description: Blocked by active holds (BR-07) or unchecked mandatory checklist items (BR-15)
+          description: OPEN_HOLDS (BR-07), INVALID_STEP_STATE or REQUEST_CLOSED
 
   /api/v1/clearance/steps/{stepId}/reject:
     post:
       tags: [Officer Queues]
-      summary: Reject a clearance step with predefined reason and/or comment (BR-09)
+      summary: Reject a pending step with a predefined reason and/or comment (BR-09)
       parameters:
         - in: path
           name: stepId
@@ -732,18 +767,30 @@ paths:
           schema:
             type: string
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
+              description: >-
+                At least one of rejectionReasonId or comment. A reason with requiresNote also needs
+                a comment.
               properties:
                 rejectionReasonId:
                   type: string
                 comment:
                   type: string
+                  maxLength: 1000
       responses:
         '200':
-          description: Step rejected and student notified
+          description: Step rejected, audited and the student notified
+        '400':
+          description: >-
+            REJECTION_REASON_REQUIRED, REJECTION_NOTE_REQUIRED or INVALID_REJECTION_REASON
+        '403':
+          description: The step belongs to another unit
+        '409':
+          description: INVALID_STEP_STATE or REQUEST_CLOSED
 
   /api/v1/clearance/steps/{stepId}/physical-presence:
     post:
@@ -812,16 +859,102 @@ paths:
   /api/v1/holds:
     get:
       tags: [Holds & Reasons]
-      summary: List student holds scoped to officer's unit (or all for Admin)
+      summary: List holds of the signed-in officer's unit
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [OPEN, RESOLVED, ALL]
+            default: OPEN
+        - in: query
+          name: studentId
+          description: Exact university Student ID
+          schema:
+            type: string
+        - in: query
+          name: search
+          description: Partial Student ID or name
+          schema:
+            type: string
+        - in: query
+          name: page
+          schema:
+            type: integer
+            default: 1
+        - in: query
+          name: pageSize
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
       responses:
         '200':
-          description: Student holds
+          description: Paginated holds
     post:
       tags: [Holds & Reasons]
-      summary: Create a hold/obligation (Service/Dorm Officer or Admin)
+      summary: Record a hold for a student in the officer's unit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [studentId, reason]
+              properties:
+                studentId:
+                  type: string
+                  example: UGR/10001/14
+                reason:
+                  type: string
+                  maxLength: 500
+                amountEtb:
+                  type: number
+                  minimum: 0
+                  description: Not allowed for dormitory holds (BR-08)
+                replacementItem:
+                  type: string
+                  maxLength: 200
       responses:
         '201':
           description: Hold created
+        '400':
+          description: DORM_CASH_NOT_ALLOWED or validation error
+        '404':
+          description: STUDENT_NOT_FOUND
+
+  /api/v1/holds/{id}:
+    patch:
+      tags: [Holds & Reasons]
+      summary: Edit an open hold
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                amountEtb:
+                  type: number
+                  nullable: true
+                replacementItem:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: Hold updated
+        '403':
+          description: The hold belongs to another unit
+        '409':
+          description: HOLD_ALREADY_RESOLVED
 
   /api/v1/holds/{id}/resolve:
     patch:
@@ -833,20 +966,33 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                resolutionNote:
+                  type: string
+                  maxLength: 500
       responses:
         '200':
           description: Hold resolved
+        '403':
+          description: The hold belongs to another unit
+        '409':
+          description: HOLD_ALREADY_RESOLVED
 
   /api/v1/rejection-reasons:
     get:
       tags: [Holds & Reasons]
-      summary: List predefined rejection reasons
+      summary: Active reasons for the officer's unit plus global reasons
       responses:
         '200':
-          description: Predefined reasons
+          description: Reasons with id, label, requiresNote and serviceUnitId
     post:
       tags: [Holds & Reasons]
-      summary: Create a predefined rejection reason
+      summary: Create a predefined rejection reason (not implemented yet)
       responses:
         '201':
           description: Reason created
