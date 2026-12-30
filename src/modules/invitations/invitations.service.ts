@@ -38,14 +38,14 @@ const invitationPublicSelect = {
   revokedAt: true,
   serviceUnitId: true,
   deptId: true,
-  schoolId: true,
+  collegeId: true,
   entityId: true,
   createdAt: true,
   updatedAt: true,
   serviceUnit: { select: { id: true, code: true, name: true, isDormitory: true } },
   department: { select: { id: true, code: true, name: true } },
-  school: { select: { id: true, code: true, name: true } },
-  entity: { select: { id: true, name: true, ownerType: true, deptId: true, schoolId: true } },
+  college: { select: { id: true, code: true, name: true } },
+  entity: { select: { id: true, name: true, ownerType: true, deptId: true, collegeId: true } },
   invitedBy: { select: { id: true, name: true, email: true, role: true } },
 } satisfies Prisma.InvitationSelect;
 
@@ -59,9 +59,9 @@ export async function listInvitations(actor: AuthenticatedUser, query: ListInvit
   if (actor.role === 'DEPT_HEAD') {
     where.role = 'ENTITY_VALIDATOR';
     where.entity = { ownerType: 'DEPARTMENT', deptId: actor.deptId ?? '__none__' };
-  } else if (actor.role === 'SCHOOL_DEAN') {
+  } else if (actor.role === 'COLLEGE_DEAN') {
     where.role = 'ENTITY_VALIDATOR';
-    where.entity = { ownerType: 'SCHOOL', schoolId: actor.schoolId ?? '__none__' };
+    where.entity = { ownerType: 'COLLEGE', collegeId: actor.collegeId ?? '__none__' };
   }
 
   const [items, total] = await Promise.all([
@@ -117,20 +117,20 @@ export async function createInvitation(
     }
   }
 
-  if (input.schoolId) {
-    const school = await prisma.school.findUnique({
-      where: { id: input.schoolId },
+  if (input.collegeId) {
+    const college = await prisma.college.findUnique({
+      where: { id: input.collegeId },
       select: { id: true, isActive: true },
     });
-    if (!school || !school.isActive) {
-      throw new AppError(404, 'SCHOOL_NOT_FOUND', 'Active school not found');
+    if (!college || !college.isActive) {
+      throw new AppError(404, 'COLLEGE_NOT_FOUND', 'Active college not found');
     }
   }
 
   if (input.entityId) {
     const entity = await prisma.clearanceEntity.findUnique({
       where: { id: input.entityId },
-      select: { id: true, ownerType: true, deptId: true, schoolId: true, isActive: true },
+      select: { id: true, ownerType: true, deptId: true, collegeId: true, isActive: true },
     });
     if (!entity || !entity.isActive) {
       throw new AppError(404, 'ENTITY_NOT_FOUND', 'Active clearance entity not found');
@@ -148,13 +148,13 @@ export async function createInvitation(
     }
 
     if (
-      actor.role === 'SCHOOL_DEAN' &&
-      (entity.ownerType !== 'SCHOOL' || entity.schoolId !== actor.schoolId)
+      actor.role === 'COLLEGE_DEAN' &&
+      (entity.ownerType !== 'COLLEGE' || entity.collegeId !== actor.collegeId)
     ) {
       throw new AppError(
         403,
         'FORBIDDEN',
-        'You can only invite validators for entities inside your own school',
+        'You can only invite validators for entities inside your own college',
       );
     }
 
@@ -201,7 +201,7 @@ export async function createInvitation(
           invitedById: actor.id,
           serviceUnitId: input.serviceUnitId ?? null,
           deptId: input.deptId ?? null,
-          schoolId: input.schoolId ?? null,
+          collegeId: input.collegeId ?? null,
           entityId: input.entityId ?? null,
         },
         select: invitationPublicSelect,
@@ -230,7 +230,7 @@ export async function createInvitation(
           role: input.role,
           serviceUnitId: invitation.serviceUnitId,
           deptId: invitation.deptId,
-          schoolId: invitation.schoolId,
+          collegeId: invitation.collegeId,
           entityId: invitation.entityId,
           expiresAt: expiresAt.toISOString(),
         },
@@ -340,7 +340,7 @@ export async function acceptInvitation(input: AcceptInvitationInput, req: Reques
           verifiedAt: now,
           serviceUnitId: invitation.serviceUnitId,
           deptId: invitation.deptId,
-          schoolId: invitation.schoolId,
+          collegeId: invitation.collegeId,
           entityId: invitation.entityId,
         },
         select: {
@@ -352,7 +352,7 @@ export async function acceptInvitation(input: AcceptInvitationInput, req: Reques
           role: true,
           serviceUnitId: true,
           deptId: true,
-          schoolId: true,
+          collegeId: true,
           entityId: true,
         },
       });
@@ -403,7 +403,7 @@ export async function acceptInvitation(input: AcceptInvitationInput, req: Reques
 async function loadManageablePendingInvitation(actor: AuthenticatedUser, id: string) {
   const invitation = await prisma.invitation.findUnique({
     where: { id },
-    include: { entity: { select: { ownerType: true, deptId: true, schoolId: true } } },
+    include: { entity: { select: { ownerType: true, deptId: true, collegeId: true } } },
   });
 
   if (!invitation) {

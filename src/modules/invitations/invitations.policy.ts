@@ -5,7 +5,7 @@ import type { AuthenticatedUser } from '../../types/express.js';
 export const ADMIN_INVITABLE_ROLES: ReadonlySet<Role> = new Set([
   'REGISTRAR',
   'DEPT_HEAD',
-  'SCHOOL_DEAN',
+  'COLLEGE_DEAN',
   'SERVICE_OFFICER',
   'DORMITORY_OFFICER',
 ]);
@@ -14,7 +14,7 @@ export interface InvitationTarget {
   role: Role;
   serviceUnitId?: string | null;
   deptId?: string | null;
-  schoolId?: string | null;
+  collegeId?: string | null;
   entityId?: string | null;
 }
 
@@ -22,7 +22,7 @@ export interface InvitationTarget {
  * Pure policy check enforcing who may invite which role and which scope FKs are required.
  */
 export function validateInvitationTargetPolicy(
-  inviter: Pick<AuthenticatedUser, 'role' | 'deptId' | 'schoolId'>,
+  inviter: Pick<AuthenticatedUser, 'role' | 'deptId' | 'collegeId'>,
   target: InvitationTarget,
 ): void {
   if (inviter.role === 'ADMIN') {
@@ -30,12 +30,12 @@ export function validateInvitationTargetPolicy(
       throw new AppError(
         400,
         'INVALID_INVITE_ROLE',
-        `Admin cannot invite role ${target.role}. Entity validators are invited by Dept Heads or School Deans.`,
+        `Admin cannot invite role ${target.role}. Entity validators are invited by Dept Heads or College Deans.`,
       );
     }
 
     if (target.role === 'REGISTRAR') {
-      if (target.serviceUnitId || target.deptId || target.schoolId || target.entityId) {
+      if (target.serviceUnitId || target.deptId || target.collegeId || target.entityId) {
         throw new AppError(
           400,
           'INVALID_SCOPE',
@@ -63,15 +63,15 @@ export function validateInvitationTargetPolicy(
       return;
     }
 
-    if (target.role === 'SCHOOL_DEAN') {
-      if (!target.schoolId) {
-        throw new AppError(400, 'SCOPE_REQUIRED', 'SCHOOL_DEAN invitation requires schoolId');
+    if (target.role === 'COLLEGE_DEAN') {
+      if (!target.collegeId) {
+        throw new AppError(400, 'SCOPE_REQUIRED', 'COLLEGE_DEAN invitation requires collegeId');
       }
       return;
     }
   }
 
-  if (inviter.role === 'DEPT_HEAD' || inviter.role === 'SCHOOL_DEAN') {
+  if (inviter.role === 'DEPT_HEAD' || inviter.role === 'COLLEGE_DEAN') {
     if (target.role !== 'ENTITY_VALIDATOR') {
       throw new AppError(
         403,
@@ -85,8 +85,8 @@ export function validateInvitationTargetPolicy(
     if (inviter.role === 'DEPT_HEAD' && !inviter.deptId) {
       throw new AppError(403, 'SCOPE_NOT_ASSIGNED', 'Department Head account is missing deptId');
     }
-    if (inviter.role === 'SCHOOL_DEAN' && !inviter.schoolId) {
-      throw new AppError(403, 'SCOPE_NOT_ASSIGNED', 'School Dean account is missing schoolId');
+    if (inviter.role === 'COLLEGE_DEAN' && !inviter.collegeId) {
+      throw new AppError(403, 'SCOPE_NOT_ASSIGNED', 'College Dean account is missing collegeId');
     }
     return;
   }
@@ -95,10 +95,10 @@ export function validateInvitationTargetPolicy(
 }
 
 export function canManageInvitationScope(
-  actor: Pick<AuthenticatedUser, 'role' | 'deptId' | 'schoolId'>,
+  actor: Pick<AuthenticatedUser, 'role' | 'deptId' | 'collegeId'>,
   invitation: {
     role: Role;
-    entity?: { ownerType: string; deptId: string | null; schoolId: string | null } | null;
+    entity?: { ownerType: string; deptId: string | null; collegeId: string | null } | null;
   },
 ): boolean {
   if (actor.role === 'ADMIN') {
@@ -111,11 +111,11 @@ export function canManageInvitationScope(
       invitation.entity.deptId === actor.deptId
     );
   }
-  if (actor.role === 'SCHOOL_DEAN') {
+  if (actor.role === 'COLLEGE_DEAN') {
     return (
       invitation.role === 'ENTITY_VALIDATOR' &&
-      invitation.entity?.ownerType === 'SCHOOL' &&
-      invitation.entity.schoolId === actor.schoolId
+      invitation.entity?.ownerType === 'COLLEGE' &&
+      invitation.entity.collegeId === actor.collegeId
     );
   }
   return false;
