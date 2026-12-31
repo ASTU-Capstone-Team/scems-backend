@@ -2,7 +2,10 @@ import type { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 import { DEFAULT_TX_OPTIONS, prisma } from '../../config/db.js';
 import { env } from '../../config/env.js';
-import { enqueueNotification } from '../../integrations/notifications/outbox.service.js';
+import {
+  enqueueNotification,
+  type EnqueueNotificationInput,
+} from '../../integrations/notifications/outbox.service.js';
 import { studentSyncService } from '../../integrations/studentSync/prismaStudentSync.service.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import type { AuthenticatedUser } from '../../types/express.js';
@@ -264,6 +267,31 @@ export async function getClearanceRequest(
   }
 }
 
+/** Queues the same message for every active officer of a unit. Other stages have no unit. */
+async function notifyUnitOfficers(
+  tx: Prisma.TransactionClient,
+  serviceUnitId: string | null,
+  notification: Pick<EnqueueNotificationInput, 'eventType' | 'subject' | 'payload'>,
+): Promise<void> {
+  // Without this guard a null unit would match officers who have no unit assigned
+  if (!serviceUnitId) return;
+  const officers = await tx.user.findMany({
+    where: {
+      serviceUnitId,
+      isActive: true,
+      role: { in: ['SERVICE_OFFICER', 'DORMITORY_OFFICER'] },
+    },
+    select: { id: true, email: true },
+  });
+  for (const officer of officers) {
+    await enqueueNotification(tx, {
+      ...notification,
+      recipientUserId: officer.id,
+      recipientEmail: officer.email,
+    });
+  }
+}
+
 /** Sends one rejected step back to its unit. Every other step keeps its status (FR-STU-04). */
 export async function resubmitStep(
   user: AuthenticatedUser,
@@ -273,7 +301,16 @@ export async function resubmitStep(
 ): Promise<ClearanceRequestView> {
   const step = await prisma.clearanceStep.findUnique({
     where: { id: stepId },
-    include: { request: { select: { id: true, studentId: true, overallStatus: true } } },
+    include: {
+      request: {
+        select: {
+          id: true,
+          studentId: true,
+          overallStatus: true,
+          student: { select: { studentId: true, fullName: true } },
+        },
+      },
+    },
   });
   if (!step) {
     throw new AppError(404, 'CLEARANCE_STEP_NOT_FOUND', 'Clearance step not found');
@@ -305,6 +342,15 @@ export async function resubmitStep(
       oldValue: { status: step.status },
       newValue: { status: 'PENDING', requestId: step.request.id, note: input.note ?? null },
       req,
+    });
+    await notifyUnitOfficers(tx, step.serviceUnitId, {
+      eventType: 'CLEARANCE_STEP_RESUBMITTED',
+      subject: 'A clearance step was re-submitted',
+      payload: {
+        requestId: step.request.id,
+        stepId: step.id,
+        message: `${step.request.student.fullName} (${step.request.student.studentId}) re-submitted a rejected step. It is waiting in your unit queue.${input.note ? ` Their note: ${input.note}` : ''}`,
+      },
     });
   }, DEFAULT_TX_OPTIONS);
 
