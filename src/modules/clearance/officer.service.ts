@@ -9,6 +9,7 @@ import { recordAudit } from '../audit/audit.service.js';
 import { lockStudent } from '../holds/holds.lock.js';
 import type { ApproveStepInput, OfficerQueueQuery, RejectStepInput } from './officer.validation.js';
 import { stepScopeFor } from './scope.js';
+import { completeStageOneIfReady } from './stageGate.js';
 import { assertCanApprove, assertStepPending, assertValidRejection } from './step.policy.js';
 
 const queueInclude = {
@@ -257,7 +258,7 @@ export async function approveStep(
       proctorPaperVerified: input.proctorPaperVerified,
     });
 
-    return saveDecision(
+    const approved = await saveDecision(
       tx,
       step,
       {
@@ -273,6 +274,8 @@ export async function approveStep(
       },
       req,
     );
+    await completeStageOneIfReady(tx, step.request.id, req);
+    return approved;
   }, DEFAULT_TX_OPTIONS);
 
   return toQueueItem(updated, 0);

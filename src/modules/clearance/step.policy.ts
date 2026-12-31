@@ -1,4 +1,4 @@
-import type { StepStatus } from '@prisma/client';
+import type { StageType, StepStatus } from '@prisma/client';
 import { AppError } from '../../middleware/errorHandler.js';
 
 export function assertStepPending(status: StepStatus): void {
@@ -20,6 +20,16 @@ function assertApprovable(status: StepStatus): void {
       `Only a pending or rejected step can be approved. This step is ${status}.`,
     );
   }
+}
+
+const STAGE_ONE: readonly StageType[] = ['SERVICE', 'DORMITORY'];
+
+/** BR-02: the academic and Registrar stages open only when every Stage 1 step is approved. */
+export function isStageOneComplete(
+  steps: readonly { stageType: StageType; status: StepStatus }[],
+): boolean {
+  const stageOne = steps.filter((step) => STAGE_ONE.includes(step.stageType));
+  return stageOne.length > 0 && stageOne.every((step) => step.status === 'APPROVED');
 }
 
 export function assertCanApprove(input: {
