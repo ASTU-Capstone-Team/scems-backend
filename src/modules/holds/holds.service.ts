@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 import { DEFAULT_TX_OPTIONS, prisma } from '../../config/db.js';
+import { enqueueNotification } from '../../integrations/notifications/outbox.service.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import type { AuthenticatedUser } from '../../types/express.js';
 import { buildPaginationMeta, resolvePagination } from '../../utils/pagination.js';
@@ -88,11 +89,11 @@ export async function createHold(
   const [student, unit] = await Promise.all([
     prisma.student.findFirst({
       where: { studentId: { equals: input.studentId, mode: 'insensitive' } },
-      select: { id: true },
+      select: { id: true, userAccount: { select: { id: true, email: true } } },
     }),
     prisma.serviceUnit.findUniqueOrThrow({
       where: { id: serviceUnitId },
-      select: { isDormitory: true },
+      select: { name: true, isDormitory: true },
     }),
   ]);
   if (!student) {
@@ -120,6 +121,18 @@ export async function createHold(
       newValue: auditValue(created),
       req,
     });
+    if (student.userAccount) {
+      await enqueueNotification(tx, {
+        recipientUserId: student.userAccount.id,
+        recipientEmail: student.userAccount.email,
+        eventType: 'STUDENT_HOLD_CREATED',
+        subject: `${unit.name} added a hold on your record`,
+        payload: {
+          holdId: created.id,
+          message: `${unit.name} added a hold: ${created.reason}. Resolve it with the unit so your clearance can be approved.`,
+        },
+      });
+    }
     return created;
   }, DEFAULT_TX_OPTIONS);
 
