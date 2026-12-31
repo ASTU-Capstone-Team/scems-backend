@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { rejectStepSchema } from '../../src/modules/clearance/officer.validation.js';
-import { assertCanApprove, assertValidRejection } from '../../src/modules/clearance/step.policy.js';
+import {
+  assertCanApprove,
+  assertStepPending,
+  assertValidRejection,
+  isStageOneComplete,
+} from '../../src/modules/clearance/step.policy.js';
+import { resubmitStepSchema } from '../../src/modules/clearance/clearance.validation.js';
 import { assertHoldAmountAllowed } from '../../src/modules/holds/holds.policy.js';
 import { createHoldSchema, updateHoldSchema } from '../../src/modules/holds/holds.validation.js';
 
@@ -90,5 +96,34 @@ describe('holds', () => {
     assert.equal(createHoldSchema.safeParse({ ...hold, amountEtb: -1 }).success, false);
     assert.equal(createHoldSchema.safeParse({ ...hold, amountEtb: 1.001 }).success, false);
     assert.equal(updateHoldSchema.safeParse({}).success, false);
+  });
+});
+
+describe('recovery', () => {
+  it('only rejects pending steps', () => {
+    assert.throws(() => assertStepPending('REJECTED'), { code: 'INVALID_STEP_STATE' });
+  });
+
+  it('keeps the re-submit note optional', () => {
+    assert.equal(resubmitStepSchema.parse(undefined).note, undefined);
+    assert.equal(resubmitStepSchema.parse({ note: '  ' }).note, undefined);
+  });
+});
+
+describe('Stage 1 gate (BR-02)', () => {
+  const approved = { stageType: 'SERVICE', status: 'APPROVED' } as const;
+
+  it('opens only when every service and dormitory step is approved', () => {
+    assert.equal(isStageOneComplete([approved, { ...approved, stageType: 'DORMITORY' }]), true);
+    assert.equal(isStageOneComplete([approved, { ...approved, status: 'PENDING' }]), false);
+    assert.equal(isStageOneComplete([approved, { ...approved, status: 'REJECTED' }]), false);
+  });
+
+  it('ignores later stages and never opens with no Stage 1 steps', () => {
+    assert.equal(
+      isStageOneComplete([approved, { stageType: 'REGISTRAR', status: 'PENDING' }]),
+      true,
+    );
+    assert.equal(isStageOneComplete([]), false);
   });
 });
