@@ -5,8 +5,9 @@ import {
   createClearanceRequest,
   getClearanceRequest,
   listMyClearanceRequests,
+  resubmitStep,
 } from './clearance.service.js';
-import type { CreateClearanceRequestInput } from './clearance.validation.js';
+import type { CreateClearanceRequestInput, ResubmitStepInput } from './clearance.validation.js';
 
 function currentUser(req: Request): AuthenticatedUser {
   if (!req.user) {
@@ -38,6 +39,17 @@ export const listMyClearanceRequestsHandler: RequestHandler = async (req, res, n
 export const getClearanceRequestHandler: RequestHandler = async (req, res, next) => {
   try {
     const request = await getClearanceRequest(currentUser(req), String(req.params.id));
+    res.status(200).json({ success: true, data: request });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const resubmitStepHandler: RequestHandler = async (req, res, next) => {
+  try {
+    const input = req.body as ResubmitStepInput;
+    const stepId = String(req.params.stepId);
+    const request = await resubmitStep(currentUser(req), stepId, input, req);
     res.status(200).json({ success: true, data: request });
   } catch (error) {
     next(error);

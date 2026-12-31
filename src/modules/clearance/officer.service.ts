@@ -53,6 +53,7 @@ function toQueueItem(step: QueueStep, openHoldCount: number) {
     remarks: step.request.remarks,
     submittedAt: step.request.submittedAt,
     actedAt: step.actedAt,
+    resubmittedAt: step.resubmittedAt,
     comment: step.comment,
     rejectionReason: step.rejectionReason,
     studentResubmitNote: step.studentResubmitNote,
@@ -312,6 +313,9 @@ export async function rejectStep(
             status: 'REJECTED',
             rejectionReasonId: input.rejectionReasonId ?? null,
             comment: input.comment ?? null,
+            // A note from an earlier re-submission no longer applies
+            studentResubmitNote: null,
+            resubmittedAt: null,
           },
           action: 'CLEARANCE_STEP_REJECTED',
           subject: `${unitName} rejected your clearance step`,

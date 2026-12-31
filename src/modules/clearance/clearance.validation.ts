@@ -19,4 +19,16 @@ export const clearanceRequestIdParamsSchema = z.object({
   id: z.string().min(1).max(50),
 });
 
+export const resubmitStepSchema = z
+  .object({
+    note: z
+      .string()
+      .trim()
+      .max(1000, 'Note cannot exceed 1000 characters')
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .default({});
+
+export type ResubmitStepInput = z.infer<typeof resubmitStepSchema>;
 export type CreateClearanceRequestInput = z.infer<typeof createClearanceRequestSchema>;

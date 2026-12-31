@@ -6,10 +6,12 @@ import {
   createClearanceRequestHandler,
   getClearanceRequestHandler,
   listMyClearanceRequestsHandler,
+  resubmitStepHandler,
 } from './clearance.controller.js';
 import {
   clearanceRequestIdParamsSchema,
   createClearanceRequestSchema,
+  resubmitStepSchema,
 } from './clearance.validation.js';
 import { approveStepHandler, rejectStepHandler } from './officer.controller.js';
 import { approveStepSchema, rejectStepSchema, stepIdParamsSchema } from './officer.validation.js';
@@ -33,6 +35,13 @@ clearanceRouter.get(
   '/requests/:id',
   validate({ params: clearanceRequestIdParamsSchema }),
   getClearanceRequestHandler,
+);
+
+clearanceRouter.post(
+  '/steps/:stepId/resubmit',
+  requireVerifiedStudent,
+  validate({ params: stepIdParamsSchema, body: resubmitStepSchema }),
+  resubmitStepHandler,
 );
 
 // Later tracks add their reviewer roles here and in scope.ts

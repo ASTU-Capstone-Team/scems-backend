@@ -9,7 +9,7 @@ import type { AuthenticatedUser } from '../../types/express.js';
 import { isPrismaUniqueError } from '../../utils/prismaErrors.js';
 import { recordAudit } from '../audit/audit.service.js';
 import { assertAcademicTerm, assertEligible, buildStageOneSteps } from './clearance.policy.js';
-import type { CreateClearanceRequestInput } from './clearance.validation.js';
+import type { CreateClearanceRequestInput, ResubmitStepInput } from './clearance.validation.js';
 
 const requestInclude = {
   student: {
@@ -262,4 +262,51 @@ export async function getClearanceRequest(
     default:
       throw forbidden;
   }
+}
+
+/** Sends one rejected step back to its unit. Every other step keeps its status (FR-STU-04). */
+export async function resubmitStep(
+  user: AuthenticatedUser,
+  stepId: string,
+  input: ResubmitStepInput,
+  req: Request,
+): Promise<ClearanceRequestView> {
+  const step = await prisma.clearanceStep.findUnique({
+    where: { id: stepId },
+    include: { request: { select: { id: true, studentId: true, overallStatus: true } } },
+  });
+  if (!step) {
+    throw new AppError(404, 'CLEARANCE_STEP_NOT_FOUND', 'Clearance step not found');
+  }
+  if (step.request.studentId !== user.linkedStudentId) {
+    throw new AppError(403, 'FORBIDDEN', 'You do not have access to this request');
+  }
+  if (['FINALIZED', 'CANCELLED'].includes(step.request.overallStatus)) {
+    throw new AppError(409, 'REQUEST_CLOSED', 'This clearance request is already closed.');
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.clearanceStep.updateMany({
+      where: { id: step.id, status: 'REJECTED' },
+      // The reason and comment stay so the officer can see what was rejected
+      data: {
+        status: 'PENDING',
+        studentResubmitNote: input.note ?? null,
+        resubmittedAt: new Date(),
+      },
+    });
+    if (count === 0) {
+      throw new AppError(409, 'STEP_NOT_REJECTED', 'Only a rejected step can be re-submitted.');
+    }
+    await recordAudit(tx, {
+      action: 'CLEARANCE_STEP_RESUBMITTED',
+      entityType: 'CLEARANCE_STEP',
+      entityId: step.id,
+      oldValue: { status: step.status },
+      newValue: { status: 'PENDING', requestId: step.request.id, note: input.note ?? null },
+      req,
+    });
+  }, DEFAULT_TX_OPTIONS);
+
+  return getClearanceRequest(user, step.request.id);
 }
