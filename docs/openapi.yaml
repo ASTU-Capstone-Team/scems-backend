@@ -649,7 +649,8 @@ paths:
   /api/v1/clearance/steps/{stepId}/resubmit:
     post:
       tags: [Student Clearance]
-      summary: Resubmit a rejected step (Student only)
+      summary: Re-submit a rejected step (the owning student only)
+      description: Resets only this step to PENDING; all other steps keep their status.
       parameters:
         - in: path
           name: stepId
@@ -664,9 +665,25 @@ paths:
               properties:
                 note:
                   type: string
+                  maxLength: 1000
       responses:
         '200':
-          description: Step reset from REJECTED to PENDING
+          description: The updated clearance request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/ClearanceRequest'
+        '403':
+          description: Not the owner of this request
+        '404':
+          description: CLEARANCE_STEP_NOT_FOUND
+        '409':
+          description: STEP_NOT_REJECTED or REQUEST_CLOSED
 
   /api/v1/officer/queue:
     get:
@@ -727,7 +744,11 @@ paths:
   /api/v1/clearance/steps/{stepId}/approve:
     post:
       tags: [Officer Queues]
-      summary: Approve a pending clearance step in the officer's unit
+      summary: Approve a pending or rejected clearance step in the officer's unit
+      description: |
+        A rejected step can be approved directly once resolved. When the last Stage 1 step is
+        approved, end-of-year requests move to PENDING_REGISTRAR with a REGISTRAR step. Other
+        types are handed to the academic stage.
       parameters:
         - in: path
           name: stepId
