@@ -33,8 +33,15 @@ describe('approving a step', () => {
     );
   });
 
-  it('refuses steps that are not pending', () => {
-    for (const status of ['LOCKED', 'APPROVED', 'REJECTED'] as const) {
+  it('allows direct re-approval of a rejected step, with the same guards', () => {
+    assert.doesNotThrow(() => assertCanApprove({ ...clear, status: 'REJECTED' }));
+    assert.throws(() => assertCanApprove({ ...clear, status: 'REJECTED', openHoldCount: 1 }), {
+      code: 'OPEN_HOLDS',
+    });
+  });
+
+  it('refuses locked and already approved steps', () => {
+    for (const status of ['LOCKED', 'APPROVED'] as const) {
       assert.throws(() => assertCanApprove({ ...clear, status }), { code: 'INVALID_STEP_STATE' });
     }
   });

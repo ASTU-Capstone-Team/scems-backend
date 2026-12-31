@@ -6,7 +6,18 @@ export function assertStepPending(status: StepStatus): void {
     throw new AppError(
       409,
       'INVALID_STEP_STATE',
-      `Only a pending step can be approved or rejected. This step is ${status}.`,
+      `Only a pending step can be rejected. This step is ${status}.`,
+    );
+  }
+}
+
+/** A rejected step can be approved directly once the student has resolved it (FR-OFF-04). */
+function assertApprovable(status: StepStatus): void {
+  if (status !== 'PENDING' && status !== 'REJECTED') {
+    throw new AppError(
+      409,
+      'INVALID_STEP_STATE',
+      `Only a pending or rejected step can be approved. This step is ${status}.`,
     );
   }
 }
@@ -17,7 +28,7 @@ export function assertCanApprove(input: {
   isDormitory: boolean;
   proctorPaperVerified: boolean;
 }): void {
-  assertStepPending(input.status);
+  assertApprovable(input.status);
 
   // BR-07
   if (input.openHoldCount > 0) {

@@ -175,7 +175,7 @@ interface Decision {
   message: string;
 }
 
-/** Writes a decision only if the step is still pending, with its audit entry and email. */
+/** Writes a decision only if the step has not changed since it was read, with audit and email. */
 async function saveDecision(
   tx: Prisma.TransactionClient,
   step: QueueStep,
@@ -183,7 +183,7 @@ async function saveDecision(
   req: Request,
 ): Promise<QueueStep> {
   const { count } = await tx.clearanceStep.updateMany({
-    where: { id: step.id, status: 'PENDING' },
+    where: { id: step.id, status: step.status },
     data: { ...decision.data, actedById: req.user?.id ?? null, actedAt: new Date() },
   });
   if (count === 0) throw new AppError(409, 'INVALID_STEP_STATE', STEP_CHANGED);
@@ -197,7 +197,12 @@ async function saveDecision(
     action: decision.action,
     entityType: 'CLEARANCE_STEP',
     entityId: step.id,
-    oldValue: { status: step.status },
+    // Keeps the earlier rejection on record after it is overwritten
+    oldValue: {
+      status: step.status,
+      rejectionReasonId: step.rejectionReason?.id ?? null,
+      comment: step.comment,
+    },
     newValue: {
       status: updated.status,
       requestId: step.request.id,
