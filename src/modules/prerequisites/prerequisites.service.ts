@@ -95,3 +95,72 @@ export async function createPrerequisiteTemplate(
     return created;
   }, DEFAULT_TX_OPTIONS);
 }
+
+export async function updatePrerequisiteTemplate(
+  actor: AuthenticatedUser,
+  id: string,
+  input: UpdatePrerequisiteTemplateInput,
+  req: Request,
+) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.prerequisiteTemplate.findUnique({
+      where: { id },
+      select: templateSelect,
+    });
+    if (!existing) {
+      throw new AppError(404, 'PREREQUISITE_TEMPLATE_NOT_FOUND', 'Prerequisite template not found');
+    }
+
+    const nextType = input.type ?? existing.type;
+    const nextExternalUrl =
+      input.externalUrl !== undefined ? input.externalUrl : existing.externalUrl;
+
+    if (nextType === 'LINK' && !nextExternalUrl) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'External URL is required when prerequisite type is LINK',
+      );
+    }
+
+    const updated = await tx.prerequisiteTemplate.update({
+      where: { id },
+      data: {
+        ...(input.clearanceType !== undefined ? { clearanceType: input.clearanceType } : {}),
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+        ...(input.type !== undefined ? { type: input.type } : {}),
+        ...(input.externalUrl !== undefined ? { externalUrl: input.externalUrl } : {}),
+        ...(input.isMandatory !== undefined ? { isMandatory: input.isMandatory } : {}),
+        ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      },
+      select: templateSelect,
+    });
+
+    await recordAudit(tx, {
+      actorId: actor.id,
+      actorRole: actor.role,
+      action: 'PREREQUISITE_TEMPLATE_UPDATED',
+      entityType: 'PrerequisiteTemplate',
+      entityId: updated.id,
+      oldValue: {
+        clearanceType: existing.clearanceType,
+        title: existing.title,
+        type: existing.type,
+        isMandatory: existing.isMandatory,
+        isActive: existing.isActive,
+      },
+      newValue: {
+        clearanceType: updated.clearanceType,
+        title: updated.title,
+        type: updated.type,
+        isMandatory: updated.isMandatory,
+        isActive: updated.isActive,
+      },
+      req,
+    });
+
+    return updated;
+  }, DEFAULT_TX_OPTIONS);
+}
