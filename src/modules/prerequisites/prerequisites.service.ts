@@ -203,3 +203,57 @@ export async function deactivatePrerequisiteTemplate(
     return deactivated;
   }, DEFAULT_TX_OPTIONS);
 }
+
+/**
+ * Transaction hook called by `onEnterRegistrarStage` (Dev 3 / Dev 4) when a
+ * clearance request enters `PENDING_REGISTRAR`. Idempotent per templateId.
+ */
+export async function attachPrerequisiteTemplates(
+  tx: Prisma.TransactionClient,
+  request: { id: string; clearanceType: ClearanceType },
+) {
+  const activeTemplates = await tx.prerequisiteTemplate.findMany({
+    where: {
+      clearanceType: request.clearanceType,
+      isActive: true,
+    },
+    orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+  });
+
+  if (activeTemplates.length === 0) {
+    return [];
+  }
+
+  const existing = await tx.requestPrerequisite.findMany({
+    where: {
+      requestId: request.id,
+      templateId: { not: null },
+    },
+    select: { templateId: true },
+  });
+  const existingTemplateIds = new Set(existing.map((row) => row.templateId));
+
+  const toCreate = activeTemplates.filter((tpl) => !existingTemplateIds.has(tpl.id));
+  if (toCreate.length === 0) {
+    return [];
+  }
+
+  await tx.requestPrerequisite.createMany({
+    data: toCreate.map((tpl) => ({
+      requestId: request.id,
+      templateId: tpl.id,
+      title: tpl.title,
+      instructions: tpl.instructions,
+      type: tpl.type,
+      externalUrl: tpl.externalUrl,
+      isMandatory: tpl.isMandatory,
+      status: 'PENDING_STUDENT',
+      createdById: tpl.createdById,
+    })),
+  });
+
+  return tx.requestPrerequisite.findMany({
+    where: { requestId: request.id },
+    orderBy: { createdAt: 'asc' },
+  });
+}
