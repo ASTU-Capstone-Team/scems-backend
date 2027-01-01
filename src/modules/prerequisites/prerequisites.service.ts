@@ -322,3 +322,89 @@ export async function listRequestPrerequisites(actor: AuthenticatedUser, request
     orderBy: { createdAt: 'asc' },
   });
 }
+
+export async function addAdhocPrerequisite(
+  actor: AuthenticatedUser,
+  requestId: string,
+  input: CreateAdhocPrerequisiteInput,
+  req: Request,
+) {
+  return prisma.$transaction(async (tx) => {
+    const clearanceRequest = await tx.clearanceRequest.findUnique({
+      where: { id: requestId },
+      select: {
+        id: true,
+        overallStatus: true,
+        clearanceType: true,
+        student: {
+          select: {
+            fullName: true,
+            user: {
+              select: { id: true, email: true },
+            },
+          },
+        },
+      },
+    });
+
+    if (!clearanceRequest) {
+      throw new AppError(404, 'CLEARANCE_REQUEST_NOT_FOUND', 'Clearance request not found');
+    }
+
+    if (clearanceRequest.overallStatus !== 'PENDING_REGISTRAR') {
+      throw new AppError(
+        409,
+        'INVALID_REQUEST_STATE',
+        'Ad-hoc prerequisites can only be added while the request is in PENDING_REGISTRAR',
+      );
+    }
+
+    const created = await tx.requestPrerequisite.create({
+      data: {
+        requestId,
+        title: input.title,
+        instructions: input.instructions ?? null,
+        type: input.type,
+        externalUrl: input.type === 'LINK' ? (input.externalUrl ?? null) : (input.externalUrl ?? null),
+        isMandatory: input.isMandatory,
+        status: 'PENDING_STUDENT',
+        createdById: actor.id,
+      },
+      select: requestPrerequisiteSelect,
+    });
+
+    await recordAudit(tx, {
+      actorId: actor.id,
+      actorRole: actor.role,
+      action: 'REQUEST_PREREQUISITE_ADDED',
+      entityType: 'RequestPrerequisite',
+      entityId: created.id,
+      newValue: {
+        requestId,
+        title: created.title,
+        type: created.type,
+        isMandatory: created.isMandatory,
+      },
+      req,
+    });
+
+    if (clearanceRequest.student.user) {
+      await enqueueNotification(tx, {
+        recipientUserId: clearanceRequest.student.user.id,
+        recipientEmail: clearanceRequest.student.user.email,
+        eventType: 'PREREQUISITE_ADDED',
+        subject: `New Registrar Prerequisite: ${created.title}`,
+        payload: {
+          requestId,
+          prerequisiteId: created.id,
+          title: created.title,
+          type: created.type,
+          isMandatory: created.isMandatory,
+          message: `The Registrar added a prerequisite item ("${created.title}") to your ${clearanceRequest.clearanceType} clearance request.`,
+        },
+      });
+    }
+
+    return created;
+  }, DEFAULT_TX_OPTIONS);
+}
