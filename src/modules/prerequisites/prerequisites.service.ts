@@ -56,3 +56,42 @@ export async function listPrerequisiteTemplates(query: ListPrerequisiteTemplates
     meta: buildPaginationMeta(page, pageSize, total),
   };
 }
+
+export async function createPrerequisiteTemplate(
+  actor: AuthenticatedUser,
+  input: CreatePrerequisiteTemplateInput,
+  req: Request,
+) {
+  return prisma.$transaction(async (tx) => {
+    const created = await tx.prerequisiteTemplate.create({
+      data: {
+        clearanceType: input.clearanceType,
+        title: input.title,
+        instructions: input.instructions ?? null,
+        type: input.type,
+        externalUrl: input.type === 'LINK' ? (input.externalUrl ?? null) : (input.externalUrl ?? null),
+        isMandatory: input.isMandatory,
+        sortOrder: input.sortOrder,
+        createdById: actor.id,
+      },
+      select: templateSelect,
+    });
+
+    await recordAudit(tx, {
+      actorId: actor.id,
+      actorRole: actor.role,
+      action: 'PREREQUISITE_TEMPLATE_CREATED',
+      entityType: 'PrerequisiteTemplate',
+      entityId: created.id,
+      newValue: {
+        clearanceType: created.clearanceType,
+        title: created.title,
+        type: created.type,
+        isMandatory: created.isMandatory,
+      },
+      req,
+    });
+
+    return created;
+  }, DEFAULT_TX_OPTIONS);
+}
