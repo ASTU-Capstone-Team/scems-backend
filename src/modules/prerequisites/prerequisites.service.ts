@@ -164,3 +164,42 @@ export async function updatePrerequisiteTemplate(
     return updated;
   }, DEFAULT_TX_OPTIONS);
 }
+
+export async function deactivatePrerequisiteTemplate(
+  actor: AuthenticatedUser,
+  id: string,
+  req: Request,
+) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.prerequisiteTemplate.findUnique({
+      where: { id },
+      select: templateSelect,
+    });
+    if (!existing) {
+      throw new AppError(404, 'PREREQUISITE_TEMPLATE_NOT_FOUND', 'Prerequisite template not found');
+    }
+
+    if (!existing.isActive) {
+      return existing;
+    }
+
+    const deactivated = await tx.prerequisiteTemplate.update({
+      where: { id },
+      data: { isActive: false },
+      select: templateSelect,
+    });
+
+    await recordAudit(tx, {
+      actorId: actor.id,
+      actorRole: actor.role,
+      action: 'PREREQUISITE_TEMPLATE_DEACTIVATED',
+      entityType: 'PrerequisiteTemplate',
+      entityId: deactivated.id,
+      oldValue: { isActive: true },
+      newValue: { isActive: false },
+      req,
+    });
+
+    return deactivated;
+  }, DEFAULT_TX_OPTIONS);
+}
