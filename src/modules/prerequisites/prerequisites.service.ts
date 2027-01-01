@@ -302,7 +302,11 @@ export async function listRequestPrerequisites(actor: AuthenticatedUser, request
     where: { id: requestId },
     select: {
       id: true,
-      student: { select: { userId: true } },
+      student: {
+        select: {
+          userAccount: { select: { id: true } },
+        },
+      },
     },
   });
 
@@ -310,7 +314,7 @@ export async function listRequestPrerequisites(actor: AuthenticatedUser, request
     throw new AppError(404, 'CLEARANCE_REQUEST_NOT_FOUND', 'Clearance request not found');
   }
 
-  const isOwnerStudent = actor.role === 'STUDENT' && request.student.userId === actor.id;
+  const isOwnerStudent = actor.role === 'STUDENT' && request.student.userAccount?.id === actor.id;
   const isRegistrarOrAdmin = actor.role === 'REGISTRAR' || actor.role === 'ADMIN';
   if (!isOwnerStudent && !isRegistrarOrAdmin) {
     throw new AppError(403, 'FORBIDDEN', 'You do not have access to these prerequisites');
@@ -339,7 +343,7 @@ export async function addAdhocPrerequisite(
         student: {
           select: {
             fullName: true,
-            user: {
+            userAccount: {
               select: { id: true, email: true },
             },
           },
@@ -388,10 +392,10 @@ export async function addAdhocPrerequisite(
       req,
     });
 
-    if (clearanceRequest.student.user) {
+    if (clearanceRequest.student.userAccount) {
       await enqueueNotification(tx, {
-        recipientUserId: clearanceRequest.student.user.id,
-        recipientEmail: clearanceRequest.student.user.email,
+        recipientUserId: clearanceRequest.student.userAccount.id,
+        recipientEmail: clearanceRequest.student.userAccount.email,
         eventType: 'PREREQUISITE_ADDED',
         subject: `New Registrar Prerequisite: ${created.title}`,
         payload: {
