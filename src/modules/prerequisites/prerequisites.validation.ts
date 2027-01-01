@@ -73,3 +73,27 @@ export const updatePrerequisiteTemplateSchema = z
 export type ListPrerequisiteTemplatesQuery = z.infer<typeof listPrerequisiteTemplatesQuerySchema>;
 export type CreatePrerequisiteTemplateInput = z.infer<typeof createPrerequisiteTemplateSchema>;
 export type UpdatePrerequisiteTemplateInput = z.infer<typeof updatePrerequisiteTemplateSchema>;
+
+export const requestIdParamsSchema = z.object({
+  id: z.string().min(1, 'Clearance request ID is required'),
+});
+
+export const createAdhocPrerequisiteSchema = z
+  .object({
+    title: z.string().trim().min(2, 'Title must be at least 2 characters').max(200),
+    instructions: z.string().trim().max(2000).optional(),
+    type: z.nativeEnum(PrerequisiteType),
+    externalUrl: z.string().trim().url('External URL must be a valid URL').max(1000).optional(),
+    isMandatory: z.boolean().default(true),
+  })
+  .superRefine((data, ctx) => {
+    if (data.type === PrerequisiteType.LINK && !data.externalUrl) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['externalUrl'],
+        message: 'External URL is required when prerequisite type is LINK',
+      });
+    }
+  });
+
+export type CreateAdhocPrerequisiteInput = z.infer<typeof createAdhocPrerequisiteSchema>;
