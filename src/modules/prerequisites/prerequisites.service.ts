@@ -1,11 +1,13 @@
 import type { ClearanceType, Prisma } from '@prisma/client';
 import type { Request } from 'express';
 import { DEFAULT_TX_OPTIONS, prisma } from '../../config/db.js';
+import { enqueueNotification } from '../../integrations/notifications/outbox.service.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import type { AuthenticatedUser } from '../../types/express.js';
 import { buildPaginationMeta, resolvePagination } from '../../utils/pagination.js';
 import { recordAudit } from '../audit/audit.service.js';
 import type {
+  CreateAdhocPrerequisiteInput,
   CreatePrerequisiteTemplateInput,
   ListPrerequisiteTemplatesQuery,
   UpdatePrerequisiteTemplateInput,
@@ -254,6 +256,69 @@ export async function attachPrerequisiteTemplates(
 
   return tx.requestPrerequisite.findMany({
     where: { requestId: request.id },
+    orderBy: { createdAt: 'asc' },
+  });
+}
+
+const requestPrerequisiteSelect = {
+  id: true,
+  requestId: true,
+  templateId: true,
+  title: true,
+  instructions: true,
+  type: true,
+  externalUrl: true,
+  isMandatory: true,
+  status: true,
+  reviewComment: true,
+  reviewedById: true,
+  reviewedAt: true,
+  createdById: true,
+  createdAt: true,
+  updatedAt: true,
+  reviewedBy: {
+    select: { id: true, name: true, email: true },
+  },
+  createdBy: {
+    select: { id: true, name: true, email: true },
+  },
+  submissions: {
+    select: {
+      id: true,
+      version: true,
+      studentNote: true,
+      originalFilename: true,
+      mimeType: true,
+      sizeBytes: true,
+      submittedById: true,
+      submittedAt: true,
+    },
+    orderBy: { version: 'desc' },
+  },
+} satisfies Prisma.RequestPrerequisiteSelect;
+
+export async function listRequestPrerequisites(actor: AuthenticatedUser, requestId: string) {
+  const request = await prisma.clearanceRequest.findUnique({
+    where: { id: requestId },
+    select: {
+      id: true,
+      student: { select: { userId: true } },
+    },
+  });
+
+  if (!request) {
+    throw new AppError(404, 'CLEARANCE_REQUEST_NOT_FOUND', 'Clearance request not found');
+  }
+
+  const isOwnerStudent = actor.role === 'STUDENT' && request.student.userId === actor.id;
+  const isRegistrarOrAdmin = actor.role === 'REGISTRAR' || actor.role === 'ADMIN';
+  if (!isOwnerStudent && !isRegistrarOrAdmin) {
+    throw new AppError(403, 'FORBIDDEN', 'You do not have access to these prerequisites');
+  }
+
+  return prisma.requestPrerequisite.findMany({
+    where: { requestId },
+    select: requestPrerequisiteSelect,
     orderBy: { createdAt: 'asc' },
   });
 }
