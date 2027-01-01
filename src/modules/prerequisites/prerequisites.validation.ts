@@ -97,3 +97,34 @@ export const createAdhocPrerequisiteSchema = z
   });
 
 export type CreateAdhocPrerequisiteInput = z.infer<typeof createAdhocPrerequisiteSchema>;
+
+export const prerequisiteIdParamsSchema = z.object({
+  id: z.string().min(1, 'Prerequisite ID is required'),
+});
+
+export const prerequisiteFileParamsSchema = z.object({
+  id: z.string().min(1, 'Prerequisite ID is required'),
+  submissionId: z.string().min(1, 'Submission ID is required'),
+});
+
+export const submitPrerequisiteSchema = z.object({
+  studentNote: z.string().trim().max(2000).optional(),
+});
+
+export const reviewPrerequisiteSchema = z
+  .object({
+    action: z.enum(['APPROVE', 'REJECT']),
+    reviewComment: z.string().trim().max(2000).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.action === 'REJECT' && (!data.reviewComment || data.reviewComment.length < 2)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['reviewComment'],
+        message: 'A rejection reason (at least 2 characters) is required when rejecting a prerequisite',
+      });
+    }
+  });
+
+export type SubmitPrerequisiteInput = z.infer<typeof submitPrerequisiteSchema>;
+export type ReviewPrerequisiteInput = z.infer<typeof reviewPrerequisiteSchema>;
