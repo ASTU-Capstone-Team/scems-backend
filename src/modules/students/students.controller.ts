@@ -4,9 +4,16 @@ import {
   confirmStudentProfile,
   getStudentVerificationStatus,
   listAcademicUnits,
+  listAdminStudents,
   submitStudentVerification,
+  updateAdminStudent,
 } from './students.service.js';
-import type { ConfirmStudentProfileInput, VerifyIdentityInput } from './students.validation.js';
+import type {
+  ConfirmStudentProfileInput,
+  ListAdminStudentsQuery,
+  UpdateAdminStudentInput,
+  VerifyIdentityInput,
+} from './students.validation.js';
 
 export const verifyIdentityHandler: RequestHandler = async (req, res, next) => {
   try {
@@ -57,6 +64,32 @@ export const listAcademicUnitsHandler: RequestHandler = async (_req, res, next) 
   try {
     const colleges = await listAcademicUnits();
     res.status(200).json({ success: true, data: colleges });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const listAdminStudentsHandler: RequestHandler = async (req, res, next) => {
+  try {
+    const query = req.query as unknown as ListAdminStudentsQuery;
+    const { items, meta } = await listAdminStudents(query);
+    res.status(200).json({ success: true, data: items, meta });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateAdminStudentHandler: RequestHandler = async (req, res, next) => {
+  try {
+    if (!req.user) {
+      next(new AppError(401, 'UNAUTHORIZED', 'Authentication required'));
+      return;
+    }
+
+    const id = String(req.params.id);
+    const input = req.body as UpdateAdminStudentInput;
+    const updated = await updateAdminStudent(req.user, id, input, req);
+    res.status(200).json({ success: true, data: updated });
   } catch (error) {
     next(error);
   }
