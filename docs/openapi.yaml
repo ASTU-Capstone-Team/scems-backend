@@ -678,16 +678,42 @@ paths:
   /api/v1/rejection-reasons:
     get:
       tags: [Holds & Reasons]
-      summary: List predefined rejection reasons
+      summary: List predefined rejection reasons (Admin sees all/global; Officers see global + own unit)
       responses:
         '200':
           description: Predefined reasons
     post:
       tags: [Holds & Reasons]
-      summary: Create a predefined rejection reason
+      summary: Create a predefined rejection reason (Admin global/unit; Officer own unit)
       responses:
         '201':
           description: Reason created
+
+  /api/v1/rejection-reasons/{id}:
+    patch:
+      tags: [Holds & Reasons]
+      summary: Update a predefined rejection reason
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Reason updated
+    delete:
+      tags: [Holds & Reasons]
+      summary: Soft-deactivate a predefined rejection reason
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Reason deactivated
 
   /api/v1/entities:
     get:
@@ -946,6 +972,32 @@ paths:
         '201':
           description: College created
 
+  /api/v1/admin/colleges/{id}:
+    patch:
+      tags: [Admin & Org]
+      summary: Update college or division (Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: College updated
+    delete:
+      tags: [Admin & Org]
+      summary: Soft-deactivate college or division (Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: College deactivated
+
   /api/v1/admin/departments:
     get:
       tags: [Admin & Org]
@@ -959,6 +1011,32 @@ paths:
       responses:
         '201':
           description: Department created
+
+  /api/v1/admin/departments/{id}:
+    patch:
+      tags: [Admin & Org]
+      summary: Update department (Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Department updated
+    delete:
+      tags: [Admin & Org]
+      summary: Soft-deactivate department (Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Department deactivated
 
   /api/v1/admin/service-units:
     get:
@@ -974,6 +1052,32 @@ paths:
         '201':
           description: Service unit created
 
+  /api/v1/admin/service-units/{id}:
+    patch:
+      tags: [Admin & Org]
+      summary: Update service unit (Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Service unit updated
+    delete:
+      tags: [Admin & Org]
+      summary: Soft-deactivate service unit (Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Service unit deactivated
+
   /api/v1/admin/routing-rules:
     get:
       tags: [Admin & Org]
@@ -987,6 +1091,40 @@ paths:
       responses:
         '200':
           description: Routing rule saved
+
+  /api/v1/admin/routing-rules/bulk:
+    put:
+      tags: [Admin & Org]
+      summary: Bulk upsert BR-06 workflow routing rules (Admin)
+      responses:
+        '200':
+          description: Routing rules saved
+
+  /api/v1/admin/routing-rules/{id}:
+    patch:
+      tags: [Admin & Org]
+      summary: Update routing rule required flag (Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Routing rule updated
+    delete:
+      tags: [Admin & Org]
+      summary: Delete routing rule (Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Routing rule deleted
 
   /api/v1/admin/users:
     get:
