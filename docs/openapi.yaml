@@ -991,15 +991,217 @@ paths:
   /api/v1/admin/users:
     get:
       tags: [Admin & Org]
-      summary: List user accounts (Admin)
+      summary: List user accounts with search, role, active, and verification filters (Admin)
+      parameters:
+        - in: query
+          name: search
+          schema:
+            type: string
+        - in: query
+          name: role
+          schema:
+            $ref: '#/components/schemas/Role'
+        - in: query
+          name: isActive
+          schema:
+            type: boolean
+        - in: query
+          name: verificationStatus
+          schema:
+            type: string
+            enum: [PENDING_VERIFICATION, VERIFYING, VERIFIED, FAILED, EXPIRED]
+        - in: query
+          name: page
+          schema:
+            type: integer
+            default: 1
+        - in: query
+          name: pageSize
+          schema:
+            type: integer
+            default: 20
       responses:
         '200':
-          description: Users list
+          description: Paginated users list
+
+  /api/v1/admin/users/scope-options:
+    get:
+      tags: [Admin & Org]
+      summary: List active colleges, departments, service units, and dynamic entities for Admin assignment dropdowns
+      responses:
+        '200':
+          description: Active scope options
+
+  /api/v1/admin/users/{id}/status:
+    patch:
+      tags: [Admin & Org]
+      summary: Activate or deactivate a user account (blocks Admin self-deactivation and BR-12 collisions)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [isActive]
+              properties:
+                isActive:
+                  type: boolean
+      responses:
+        '200':
+          description: User account status updated
+        '400':
+          description: Self-deactivation forbidden
+        '409':
+          description: Entity already has an active validator (BR-12)
+
+  /api/v1/admin/users/{id}/scope:
+    patch:
+      tags: [Admin & Org]
+      summary: Update staff scope assignment while enforcing role rules and BR-12 uniqueness (Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                serviceUnitId:
+                  type: string
+                  nullable: true
+                deptId:
+                  type: string
+                  nullable: true
+                collegeId:
+                  type: string
+                  nullable: true
+                entityId:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: Staff scope updated
+        '409':
+          description: Entity already has an active validator or pending invitation (BR-12)
+
+  /api/v1/admin/students:
+    get:
+      tags: [Admin & Org]
+      summary: List campus student roster records with academic and override filters (Admin)
+      parameters:
+        - in: query
+          name: search
+          schema:
+            type: string
+        - in: query
+          name: collegeId
+          schema:
+            type: string
+        - in: query
+          name: deptId
+          schema:
+            type: string
+        - in: query
+          name: category
+          schema:
+            $ref: '#/components/schemas/StudentCategory'
+        - in: query
+          name: academicStatus
+          schema:
+            $ref: '#/components/schemas/AcademicStatus'
+        - in: query
+          name: profileOverrideFlag
+          schema:
+            type: boolean
+        - in: query
+          name: isDormResident
+          schema:
+            type: boolean
+        - in: query
+          name: page
+          schema:
+            type: integer
+            default: 1
+        - in: query
+          name: pageSize
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Paginated student roster
+
+  /api/v1/admin/students/{id}:
+    patch:
+      tags: [Admin & Org]
+      summary: Override or review student academic mapping, dorm residency, and profileOverrideFlag (Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                fullName:
+                  type: string
+                collegeId:
+                  type: string
+                  nullable: true
+                deptId:
+                  type: string
+                  nullable: true
+                category:
+                  $ref: '#/components/schemas/StudentCategory'
+                yearLevel:
+                  type: integer
+                  minimum: 1
+                  maximum: 10
+                  nullable: true
+                admissionYearStart:
+                  type: integer
+                  nullable: true
+                isDormResident:
+                  type: boolean
+                academicStatus:
+                  $ref: '#/components/schemas/AcademicStatus'
+                profileOverrideFlag:
+                  type: boolean
+      responses:
+        '200':
+          description: Student mapping updated
 
   /api/v1/admin/imports/students/preview:
     post:
       tags: [Admin & Org]
       summary: Dry-run CSV/XLSX validation for student roster import (Admin)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
       responses:
         '200':
           description: Validation preview and row-level errors
@@ -1008,14 +1210,41 @@ paths:
     post:
       tags: [Admin & Org]
       summary: Commit validated student roster import (Admin)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                skipInvalid:
+                  type: boolean
+                  default: false
       responses:
         '200':
-          description: Students upserted
+          description: Students upserted (created and updated counts)
+        '400':
+          description: Validation failed or no valid rows
 
   /api/v1/admin/imports/holds/preview:
     post:
       tags: [Admin & Org]
-      summary: Dry-run CSV/XLSX validation for initial holds import (Admin)
+      summary: Dry-run CSV/XLSX validation for initial holds import (Admin, enforces BR-08)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
       responses:
         '200':
           description: Validation preview and row-level errors
@@ -1024,9 +1253,25 @@ paths:
     post:
       tags: [Admin & Org]
       summary: Commit validated initial holds import (Admin)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                skipInvalid:
+                  type: boolean
+                  default: false
       responses:
         '200':
-          description: Holds imported
+          description: Holds created/updated
+        '400':
+          description: Validation failed or no valid rows
 
   /api/v1/reports/dashboard:
     get:

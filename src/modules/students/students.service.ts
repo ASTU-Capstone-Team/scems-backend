@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 import { DEFAULT_TX_OPTIONS, prisma } from '../../config/db.js';
 import { env } from '../../config/env.js';
@@ -10,8 +11,15 @@ import {
   portalCircuitBreaker,
 } from '../../integrations/portalVerification/verificationQueue.service.js';
 import { AppError } from '../../middleware/errorHandler.js';
+import type { AuthenticatedUser } from '../../types/express.js';
+import { buildPaginationMeta, resolvePagination } from '../../utils/pagination.js';
 import { recordAudit } from '../audit/audit.service.js';
-import type { ConfirmStudentProfileInput, VerifyIdentityInput } from './students.validation.js';
+import type {
+  ConfirmStudentProfileInput,
+  ListAdminStudentsQuery,
+  UpdateAdminStudentInput,
+  VerifyIdentityInput,
+} from './students.validation.js';
 import {
   assertCanSubmitVerification,
   computeCooldownRemainingSeconds,
@@ -420,4 +428,235 @@ export async function listAcademicUnits() {
       },
     },
   });
+}
+
+const adminStudentSelect = {
+  id: true,
+  studentId: true,
+  fullName: true,
+  category: true,
+  yearLevel: true,
+  admissionYearStart: true,
+  registrationStatus: true,
+  collegeId: true,
+  deptId: true,
+  hasJoinedDepartment: true,
+  isDormResident: true,
+  academicStatus: true,
+  exitFlag: true,
+  profileConfirmedAt: true,
+  profileOverrideFlag: true,
+  portalDepartmentRaw: true,
+  portalBatchRaw: true,
+  portalStatusRaw: true,
+  portalVerifiedAt: true,
+  verificationSource: true,
+  importedAt: true,
+  createdAt: true,
+  updatedAt: true,
+  college: {
+    select: {
+      id: true,
+      code: true,
+      name: true,
+      programDurationYears: true,
+      isDivision: true,
+    },
+  },
+  department: {
+    select: {
+      id: true,
+      code: true,
+      name: true,
+      collegeId: true,
+      programDurationYears: true,
+    },
+  },
+  userAccount: {
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      isActive: true,
+      verificationStatus: true,
+    },
+  },
+} satisfies Prisma.StudentSelect;
+
+export async function listAdminStudents(query: ListAdminStudentsQuery) {
+  const { page, pageSize, skip, take } = resolvePagination(query.page, query.pageSize);
+  const search = query.search?.trim();
+
+  const where: Prisma.StudentWhereInput = {
+    ...(query.collegeId ? { collegeId: query.collegeId } : {}),
+    ...(query.deptId ? { deptId: query.deptId } : {}),
+    ...(query.category ? { category: query.category } : {}),
+    ...(query.academicStatus ? { academicStatus: query.academicStatus } : {}),
+    ...(query.profileOverrideFlag !== undefined
+      ? { profileOverrideFlag: query.profileOverrideFlag }
+      : {}),
+    ...(query.isDormResident !== undefined ? { isDormResident: query.isDormResident } : {}),
+    ...(search
+      ? {
+          OR: [
+            { studentId: { contains: search, mode: 'insensitive' } },
+            { fullName: { contains: search, mode: 'insensitive' } },
+            { userAccount: { is: { email: { contains: search, mode: 'insensitive' } } } },
+          ],
+        }
+      : {}),
+  };
+
+  const [items, total] = await Promise.all([
+    prisma.student.findMany({
+      where,
+      select: adminStudentSelect,
+      orderBy: [{ profileOverrideFlag: 'desc' }, { updatedAt: 'desc' }, { studentId: 'asc' }],
+      skip,
+      take,
+    }),
+    prisma.student.count({ where }),
+  ]);
+
+  return {
+    items,
+    meta: buildPaginationMeta(page, pageSize, total),
+  };
+}
+
+export async function updateAdminStudent(
+  actor: AuthenticatedUser,
+  studentRecordId: string,
+  input: UpdateAdminStudentInput,
+  req: Request,
+) {
+  const existing = await prisma.student.findUnique({
+    where: { id: studentRecordId },
+    select: {
+      id: true,
+      studentId: true,
+      fullName: true,
+      collegeId: true,
+      deptId: true,
+      hasJoinedDepartment: true,
+      category: true,
+      yearLevel: true,
+      admissionYearStart: true,
+      isDormResident: true,
+      academicStatus: true,
+      registrationStatus: true,
+      profileOverrideFlag: true,
+    },
+  });
+
+  if (!existing) {
+    throw new AppError(404, 'STUDENT_NOT_FOUND', 'Student record not found');
+  }
+
+  const nextCollegeId = input.collegeId !== undefined ? input.collegeId : existing.collegeId;
+  const nextDeptId = input.deptId !== undefined ? input.deptId : existing.deptId;
+
+  if (nextCollegeId) {
+    const college = await prisma.college.findUnique({
+      where: { id: nextCollegeId },
+      select: { id: true, isActive: true },
+    });
+    if (!college) {
+      throw new AppError(404, 'COLLEGE_NOT_FOUND', 'College not found');
+    }
+    if (
+      input.collegeId !== undefined &&
+      input.collegeId !== existing.collegeId &&
+      !college.isActive
+    ) {
+      throw new AppError(400, 'COLLEGE_INACTIVE', 'Selected college is inactive');
+    }
+  }
+
+  if (nextDeptId) {
+    const dept = await prisma.department.findUnique({
+      where: { id: nextDeptId },
+      select: { id: true, collegeId: true, isActive: true },
+    });
+    if (!dept) {
+      throw new AppError(404, 'DEPARTMENT_NOT_FOUND', 'Department not found');
+    }
+    if (input.deptId !== undefined && input.deptId !== existing.deptId && !dept.isActive) {
+      throw new AppError(400, 'DEPARTMENT_INACTIVE', 'Selected department is inactive');
+    }
+    if (!nextCollegeId || dept.collegeId !== nextCollegeId) {
+      throw new AppError(
+        400,
+        'DEPARTMENT_COLLEGE_MISMATCH',
+        'Selected department does not belong to the selected college',
+      );
+    }
+  }
+
+  const hasJoinedDepartment = nextDeptId !== null;
+  const isClearingOverride =
+    existing.profileOverrideFlag === true && input.profileOverrideFlag === false;
+
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.student.update({
+      where: { id: existing.id },
+      data: {
+        ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+        ...(input.collegeId !== undefined ? { collegeId: input.collegeId } : {}),
+        ...(input.deptId !== undefined ? { deptId: input.deptId } : {}),
+        hasJoinedDepartment,
+        ...(input.category !== undefined ? { category: input.category } : {}),
+        ...(input.yearLevel !== undefined ? { yearLevel: input.yearLevel } : {}),
+        ...(input.admissionYearStart !== undefined
+          ? { admissionYearStart: input.admissionYearStart }
+          : {}),
+        ...(input.isDormResident !== undefined ? { isDormResident: input.isDormResident } : {}),
+        ...(input.academicStatus !== undefined ? { academicStatus: input.academicStatus } : {}),
+        ...(input.registrationStatus !== undefined
+          ? { registrationStatus: input.registrationStatus }
+          : {}),
+        ...(input.profileOverrideFlag !== undefined
+          ? { profileOverrideFlag: input.profileOverrideFlag }
+          : {}),
+      },
+      select: adminStudentSelect,
+    });
+
+    await recordAudit(tx, {
+      actorId: actor.id,
+      actorRole: actor.role,
+      action: isClearingOverride ? 'STUDENT_OVERRIDE_REVIEWED' : 'STUDENT_MAPPING_UPDATED',
+      entityType: 'STUDENT',
+      entityId: existing.id,
+      oldValue: {
+        fullName: existing.fullName,
+        collegeId: existing.collegeId,
+        deptId: existing.deptId,
+        hasJoinedDepartment: existing.hasJoinedDepartment,
+        category: existing.category,
+        yearLevel: existing.yearLevel,
+        admissionYearStart: existing.admissionYearStart,
+        isDormResident: existing.isDormResident,
+        academicStatus: existing.academicStatus,
+        registrationStatus: existing.registrationStatus,
+        profileOverrideFlag: existing.profileOverrideFlag,
+      },
+      newValue: {
+        fullName: updated.fullName,
+        collegeId: updated.collegeId,
+        deptId: updated.deptId,
+        hasJoinedDepartment: updated.hasJoinedDepartment,
+        category: updated.category,
+        yearLevel: updated.yearLevel,
+        admissionYearStart: updated.admissionYearStart,
+        isDormResident: updated.isDormResident,
+        academicStatus: updated.academicStatus,
+        registrationStatus: updated.registrationStatus,
+        profileOverrideFlag: updated.profileOverrideFlag,
+      },
+      req,
+    });
+
+    return updated;
+  }, DEFAULT_TX_OPTIONS);
 }

@@ -6,10 +6,18 @@ import { validate } from '../../middleware/validate.js';
 import {
   confirmProfileHandler,
   listAcademicUnitsHandler,
+  listAdminStudentsHandler,
+  updateAdminStudentHandler,
   verificationStatusHandler,
   verifyIdentityHandler,
 } from './students.controller.js';
-import { confirmStudentProfileSchema, verifyIdentitySchema } from './students.validation.js';
+import {
+  adminStudentIdParamsSchema,
+  confirmStudentProfileSchema,
+  listAdminStudentsQuerySchema,
+  updateAdminStudentSchema,
+  verifyIdentitySchema,
+} from './students.validation.js';
 
 export const studentsRouter = Router();
 
@@ -42,4 +50,20 @@ studentsRouter.post(
   requireVerifiedStudent,
   validate({ body: confirmStudentProfileSchema }),
   confirmProfileHandler,
+);
+
+export const adminStudentsRouter = Router();
+
+adminStudentsRouter.use(requireAuth, requireRole('ADMIN'));
+
+adminStudentsRouter.get(
+  '/',
+  validate({ query: listAdminStudentsQuerySchema }),
+  listAdminStudentsHandler,
+);
+
+adminStudentsRouter.patch(
+  '/:id',
+  validate({ params: adminStudentIdParamsSchema, body: updateAdminStudentSchema }),
+  updateAdminStudentHandler,
 );
